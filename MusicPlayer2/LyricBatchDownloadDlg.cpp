@@ -8,6 +8,7 @@
 #include "COSUPlayerHelper.h"
 #include "IniHelper.h"
 #include "SongInfoHelper.h"
+#include "AutoLyricDownload.h"
 
 
 // CLyricBatchDownloadDlg 对话框
@@ -32,7 +33,9 @@ CString CLyricBatchDownloadDlg::GetDialogName() const
 bool CLyricBatchDownloadDlg::InitializeControls()
 {
     wstring temp;
-    if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
+    if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_AUTO)
+        temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_BDL_AUTO");
+    else if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
         temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_BDL_QQMUSIC");
     else
         temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_BDL");
@@ -108,7 +111,8 @@ bool CLyricBatchDownloadDlg::SaveLyric(const wchar_t* path, const wstring& lyric
     if (out_put.fail())
         return false;
     out_put << lyric_str;
-    return true;
+    out_put.close();
+    return !out_put.fail();
 }
 
 void CLyricBatchDownloadDlg::DoDataExchange(CDataExchange* pDX)
@@ -130,6 +134,7 @@ BEGIN_MESSAGE_MAP(CLyricBatchDownloadDlg, CBaseDialog)
     ON_CBN_SELCHANGE(IDC_COMBO1, &CLyricBatchDownloadDlg::OnCbnSelchangeCombo1)
     ON_BN_CLICKED(IDC_DOWNLOAD_TRASNLATE_CHECK2, &CLyricBatchDownloadDlg::OnBnClickedDownloadTrasnlateCheck2)
     ON_MESSAGE(WM_BATCH_DOWNLOAD_COMPLATE, &CLyricBatchDownloadDlg::OnBatchDownloadComplate)
+    ON_MESSAGE(WM_BATCH_DOWNLOAD_PROGRESS, &CLyricBatchDownloadDlg::OnBatchDownloadProgress)
     ON_WM_CLOSE()
     ON_BN_CLICKED(IDC_SAVE_TO_SONG_FOLDER, &CLyricBatchDownloadDlg::OnBnClickedSaveToSongFolder)
     ON_BN_CLICKED(IDC_SAVE_TO_LYRIC_FOLDER, &CLyricBatchDownloadDlg::OnBnClickedSaveToLyricFolder)
@@ -214,6 +219,8 @@ BOOL CLyricBatchDownloadDlg::OnInitDialog()
 
 void CLyricBatchDownloadDlg::OnBnClickedStartDownload()
 {
+    if (m_thread_info || m_playlist.empty())
+        return;
     // TODO: 在此添加控件通知处理程序代码
     m_progress_bar.ShowWindow(SW_SHOW);
 
@@ -225,20 +232,23 @@ void CLyricBatchDownloadDlg::OnBnClickedStartDownload()
 
     EnableControls(false);		//禁用控件
 
-    //设置要向歌词下载工作线程传递的数据
-    m_thread_info.hwnd = GetSafeHwnd();
-    m_thread_info.download_translate = m_download_translate;
-    m_thread_info.save_to_song_folder = m_save_to_song_folder;
-    m_thread_info.skip_exist = m_skip_exist;
-    m_thread_info.save_code = m_save_code;
-    m_thread_info.list_ctrl = &m_song_list_ctrl;
-    m_thread_info.static_ctrl = &m_info_static;
-    m_thread_info.progress_bar = &m_progress_bar;
-    m_thread_info.playlist = &m_playlist;
-    theApp.m_batch_download_dialog_exit = false;
-
-    //创建歌词批量下载的工作线程
-    m_pThread = AfxBeginThread(ThreadFunc, &m_thread_info);
+    m_thread_info = std::make_shared<ThreadInfo>();
+    m_thread_info->hwnd = GetSafeHwnd();
+    m_thread_info->download_translate = m_download_translate;
+    m_thread_info->translation_on_same_line = theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line;
+    m_thread_info->save_to_song_folder = m_save_to_song_folder;
+    m_thread_info->skip_exist = m_skip_exist;
+    m_thread_info->save_code = m_save_code;
+    m_thread_info->multi_source = theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_AUTO;
+    m_thread_info->playlist = m_playlist;
+    auto* task = new std::shared_ptr<ThreadInfo>(m_thread_info);
+    if (AfxBeginThread(ThreadFunc, task) == nullptr)
+    {
+        delete task;
+        m_thread_info.reset();
+        EnableControls(true);
+        m_info_static.SetWindowText(theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_DOWNLOAD_FAILED").c_str());
+    }
 }
 
 
@@ -251,6 +261,8 @@ void CLyricBatchDownloadDlg::OnBnClickedSkipExistCheck()
 
 void CLyricBatchDownloadDlg::OnDestroy()
 {
+    if (m_thread_info)
+        m_thread_info->canceled.store(true);
     CBaseDialog::OnDestroy();
 
     // TODO: 在此处添加消息处理程序代码
@@ -281,25 +293,29 @@ void CLyricBatchDownloadDlg::OnBnClickedDownloadTrasnlateCheck2()
 UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
 {
     CCommon::SetThreadLanguageList(theApp.m_str_table.GetLanguageTag());
-    ThreadInfo* pInfo = (ThreadInfo*)lpParam;
+    std::unique_ptr<std::shared_ptr<ThreadInfo>> task(static_cast<std::shared_ptr<ThreadInfo>*>(lpParam));
+    const auto& pInfo = *task;
+    const auto canceled = [&] { return pInfo->canceled.load(); };
+    const auto report = [&](int row, const wchar_t* text) {
+        if (canceled())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(pInfo->progress_mutex);
+            pInfo->progress.emplace_back(row, text);
+        }
+        ::PostMessage(pInfo->hwnd, WM_BATCH_DOWNLOAD_PROGRESS, reinterpret_cast<WPARAM>(pInfo.get()), 0);
+    };
 
-    //依次下载列表中每一首歌曲的歌词
-    for (size_t i{}; i < pInfo->playlist->size(); i++)
+    for (int i = 0; i < static_cast<int>(pInfo->playlist.size()); ++i)
     {
-        if (theApp.m_batch_download_dialog_exit)
+        if (canceled())
             return 0;
-        int percent = i * 100 / pInfo->playlist->size();
-        wstring info = theApp.m_str_table.LoadTextFormat(L"TXT_LYRIC_BDL_INFO_DOWNLOADING_INFO", { percent });
-        pInfo->static_ctrl->SetWindowText(info.c_str());
-        pInfo->progress_bar->SetProgress(percent);
-
-        pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_DOWNLOADING").c_str());
-        pInfo->list_ctrl->EnsureVisible(i, FALSE);
+        report(i, nullptr);
 
         //设置要保存的歌词的路径
         wstring file_name;
         wstring dir;
-        const SongInfo& cur_song{ pInfo->playlist->at(i) };
+        const SongInfo& cur_song{ pInfo->playlist[i] };
         bool save_to_lyric_folder = (!pInfo->save_to_song_folder && CCommon::FolderExist(theApp.m_lyric_setting_data.AbsoluteLyricPath()));	//是否保存到歌曲所在文件夹
         //保存到歌词文件
         if (cur_song.is_cue || COSUPlayerHelper::IsOsuFile(cur_song.file_path) || save_to_lyric_folder)
@@ -315,13 +331,46 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
             dir = CFilePathHelper(cur_song.file_path).GetDir();
         }
         //歌词保存路径
-        wstring lyric_path = dir + file_name + L".lrc";
+        wstring lyric_path = pInfo->multi_source ? AutoLyricDownload::OutputPath(cur_song, pInfo->save_to_song_folder) :
+            dir + file_name + L".lrc";
 
         //判断歌词是否已经存在
         bool lyric_exist = CCommon::FileExist(lyric_path) || (!cur_song.lyric_file.empty());
         if (pInfo->skip_exist && lyric_exist)                   //如果设置了跳过已存在歌词的曲目，并且歌词已经存在，则跳过它
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_SKIPPED").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_SKIPPED");
+            continue;
+        }
+
+        if (pInfo->multi_source)
+        {
+            wstring lyrics;
+            const auto result = AutoLyricDownload::Find(cur_song, pInfo->download_translate,
+                pInfo->translation_on_same_line, lyrics, canceled);
+            if (canceled())
+                return 0;
+            if (result != DR_SUCCESS)
+            {
+                report(i, result == DR_NETWORK_ERROR ? L"TXT_LYRIC_BDL_STATUS_NETWORK_FAILED" :
+                    L"TXT_LYRIC_BDL_STATUS_NO_MATCHED_LYRIC");
+                continue;
+            }
+            if (pInfo->skip_exist && CCommon::FileExist(lyric_path))
+            {
+                report(i, L"TXT_LYRIC_BDL_STATUS_SKIPPED");
+                continue;
+            }
+            bool char_cannot_convert{};
+            if (!SaveLyric(lyric_path.c_str(), lyrics, pInfo->save_code, &char_cannot_convert))
+            {
+                report(i, L"TXT_LYRIC_BDL_STATUS_FILE_WRITE_FAILED");
+                continue;
+            }
+            auto saved_song = CSongDataManager::GetInstance().GetSongInfo3(cur_song);
+            saved_song.lyric_file = lyric_path;
+            saved_song.SetNoOnlineLyric(false);
+            CSongDataManager::GetInstance().AddItem(saved_song);
+            report(i, char_cannot_convert ? L"TXT_LYRIC_BDL_STATUS_ENCODE_WARNING" : L"TXT_LYRIC_BDL_STATUS_SUCCEEDED");
             continue;
         }
 
@@ -348,11 +397,11 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
         wstring keyword_url = CInternetCommon::URLEncode(keyword);      //将搜索关键字转换成URL编码
         CString url = theApp.GetLyricDownload()->GetSearchUrl(keyword_url).c_str();
         int rtn = theApp.GetLyricDownload()->RequestSearch(wstring(url), search_result);       //发送歌曲搜索的网络请求
-        if (theApp.m_batch_download_dialog_exit)        //由于CLyricDownloadCommon::HttpPost函数执行的时间比较长，所有在这里执行判断是否退出线程的处理
+        if (canceled())        //由于CLyricDownloadCommon::HttpPost函数执行的时间比较长，所有在这里执行判断是否退出线程的处理
             return 0;
         if (rtn != 0)
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_NETWORK_FAILED").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_NETWORK_FAILED");
             continue;
         }
 
@@ -362,7 +411,7 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
         theApp.GetLyricDownload()->DisposeSearchResult(down_list, search_result);		//处理返回的查找结果，并将结果保存在down_list容器里
         if (down_list.empty())
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_CANNOT_FIND_THIS_SONG").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_CANNOT_FIND_THIS_SONG");
             song_info_ori.SetNoOnlineLyric(true);
             CSongDataManager::GetInstance().AddItem(song_info_ori);
             continue;
@@ -380,22 +429,24 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
         {
             song_info_ori.SetNoOnlineLyric(true);
             CSongDataManager::GetInstance().AddItem(song_info_ori);
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_NO_MATCHED_LYRIC").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_NO_MATCHED_LYRIC");
             continue;
         }
 
         //下载歌词
         theApp.GetLyricDownload()->DownloadLyric(down_list[best_matched].id, lyric_str, pInfo->download_translate);
+        if (canceled())
+            return 0;
         if (lyric_str.empty())
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_DOWNLOAD_FAILED").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_DOWNLOAD_FAILED");
             continue;
         }
 
         //处理歌词文本
         if (!theApp.GetLyricDownload()->DisposeLryic(lyric_str, pInfo->download_translate))
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_SONG_NO_LYRIC").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_SONG_NO_LYRIC");
             continue;
         }
 
@@ -410,13 +461,14 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
         if (CLyricBatchDownloadDlg::SaveLyric(lyric_path.c_str(), lyric_str, pInfo->save_code, &char_cannot_convert))
         {
             if (char_cannot_convert)
-                pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_ENCODE_WARNING").c_str());    //char_cannot_convert为true，则说明有无法转换的Unicode字符
+                report(i, L"TXT_LYRIC_BDL_STATUS_ENCODE_WARNING");    //char_cannot_convert为true，则说明有无法转换的Unicode字符
             else
-                pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_SUCCEEDED").c_str());
+                report(i, L"TXT_LYRIC_BDL_STATUS_SUCCEEDED");
         }
         else
         {
-            pInfo->list_ctrl->SetItemText(i, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_SUCCEEDED").c_str());
+            report(i, L"TXT_LYRIC_BDL_STATUS_FILE_WRITE_FAILED");
+            continue;
         }
 
         if (pInfo->download_translate)
@@ -429,13 +481,43 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
         }
 
     }
-    ::PostMessage(pInfo->hwnd, WM_BATCH_DOWNLOAD_COMPLATE, 0, 0);
+    if (!canceled())
+        ::PostMessage(pInfo->hwnd, WM_BATCH_DOWNLOAD_COMPLATE, reinterpret_cast<WPARAM>(pInfo.get()), 0);
     return 0;
 }
 
 
+afx_msg LRESULT CLyricBatchDownloadDlg::OnBatchDownloadProgress(WPARAM wParam, LPARAM lParam)
+{
+    if (!m_thread_info || wParam != reinterpret_cast<WPARAM>(m_thread_info.get()))
+        return 0;
+    std::vector<std::pair<int, const wchar_t*>> updates;
+    {
+        std::lock_guard<std::mutex> lock(m_thread_info->progress_mutex);
+        updates.swap(m_thread_info->progress);
+    }
+    for (const auto& [row, text] : updates)
+    {
+        if (text != nullptr)
+        {
+            m_song_list_ctrl.SetItemText(row, 4, theApp.m_str_table.LoadText(text).c_str());
+            continue;
+        }
+        const int percent = static_cast<int>(static_cast<size_t>(row) * 100 / m_playlist.size());
+        m_info_static.SetWindowText(theApp.m_str_table.LoadTextFormat(L"TXT_LYRIC_BDL_INFO_DOWNLOADING_INFO", { percent }).c_str());
+        m_progress_bar.SetProgress(percent);
+        m_song_list_ctrl.SetItemText(row, 4, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_STATUS_DOWNLOADING").c_str());
+        m_song_list_ctrl.EnsureVisible(row, FALSE);
+    }
+    return 0;
+}
+
 afx_msg LRESULT CLyricBatchDownloadDlg::OnBatchDownloadComplate(WPARAM wParam, LPARAM lParam)
 {
+    if (!m_thread_info || wParam != reinterpret_cast<WPARAM>(m_thread_info.get()))
+        return 0;
+    OnBatchDownloadProgress(wParam, lParam);
+    m_thread_info.reset();
     SetDlgItemText(IDC_INFO_STATIC, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_INFO_COMPLETE").c_str());
     //下载完成后重新载入歌词
     CPlayer::GetInstance().SearchLyrics(true);
@@ -456,33 +538,13 @@ void CLyricBatchDownloadDlg::OnClose()
 
 void CLyricBatchDownloadDlg::OnCancel()
 {
-    // TODO: 在此添加专用代码和/或调用基类
-    //对话框将要关闭时，将退出标志置为true
-    theApp.m_batch_download_dialog_exit = true;
-    if (m_pThread != nullptr)
-    {
-        int rtn = WaitForSingleObject(m_pThread->m_hThread, 2000);	//等待线程退出
-        // std::wstringstream wss;
-        // wss << std::hex << std::uppercase << L"0x" << rtn;
-        // MessageBox(wss.str().c_str(), NULL, MB_ICONINFORMATION);
-
-    }
     DestroyWindow();
-    //CBaseDialog::OnCancel();
 }
-
 
 void CLyricBatchDownloadDlg::OnOK()
 {
-    // TODO: 在此添加专用代码和/或调用基类
-    //对话框将要关闭时，将退出标志置为true
-    theApp.m_batch_download_dialog_exit = true;
-    if (m_pThread != nullptr)
-        WaitForSingleObject(m_pThread->m_hThread, 2000);	//等待线程退出
-
-    CBaseDialog::OnOK();
+    OnCancel();
 }
-
 
 void CLyricBatchDownloadDlg::OnBnClickedSaveToSongFolder()
 {

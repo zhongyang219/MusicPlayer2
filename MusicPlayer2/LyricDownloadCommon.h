@@ -30,6 +30,8 @@ public:
 	 */
 	virtual std::wstring GetOnlineUrl(const wstring& song_id) = 0;
 
+    enum class Source { NetEase, QQMusic, LRCLIB };
+
 	//一个搜索结果的信息
 	struct ItemInfo
 	{
@@ -39,6 +41,8 @@ public:
 		wstring album;		//歌曲的唱片集
 		int duration{};     //时长
 		int track{};		//曲目序号
+        Source source{ Source::NetEase };
+        std::wstring synced_lyrics;   // LRCLIB 已在搜索结果中提供歌词
 	};
 
 	/**

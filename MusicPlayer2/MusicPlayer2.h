@@ -75,8 +75,6 @@ public:
 
     wstring m_window_title;         // 窗口的标题
 
-    volatile bool m_lyric_download_dialog_exit{ true };		//用于指示歌词下载对话框已经退出
-    volatile bool m_batch_download_dialog_exit{ true };		//用于指示歌词批量下载对话框已经退出
     volatile bool m_cover_download_dialog_exit{ true };		//用于指示歌词下载对话框已经退出
     volatile bool m_format_convert_dialog_exit{ true };		//用于指示格式对话框已经退出
     MediaUpdateThreadPara m_media_update_para;
@@ -138,7 +136,6 @@ public:
     //更新UI中的媒体库项目
     void UpdateUiMeidaLibItems();
 
-    void InitLyricDownload();
 
     CLyricDownloadCommon* GetLyricDownload() const;
 
@@ -166,7 +163,6 @@ private:
 
     CWinThread* m_media_lib_update_thread{};
 
-    std::unique_ptr<CLyricDownloadCommon> m_lyric_download;
 
     // 重写
 public:

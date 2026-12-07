@@ -856,19 +856,11 @@ void CMusicPlayerApp::UpdateUiMeidaLibItems()
     }, (LPVOID)NULL);
 }
 
-void CMusicPlayerApp::InitLyricDownload()
-{
-    if (m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
-    {
-        m_lyric_download = std::make_unique<CQQMusicLyricDownload>();
-    }
-    else
-    {
-        m_lyric_download = std::make_unique<CNeteaseLyricDownload>();
-    }
-}
-
 CLyricDownloadCommon* CMusicPlayerApp::GetLyricDownload() const
 {
-    return m_lyric_download.get();
+    static CQQMusicLyricDownload qq_music;
+    static CNeteaseLyricDownload netease;
+    if (m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
+        return &qq_music;
+    return &netease;
 }

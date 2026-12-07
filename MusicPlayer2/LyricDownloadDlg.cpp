@@ -10,6 +10,7 @@
 #include "SongDataManager.h"
 #include "FilterHelper.h"
 #include "IniHelper.h"
+#include "AutoLyricDownload.h"
 
 
 // CLyricDownloadDlg 对话框
@@ -17,7 +18,8 @@
 IMPLEMENT_DYNAMIC(CLyricDownloadDlg, CBaseDialog)
 
 CLyricDownloadDlg::CLyricDownloadDlg(CWnd* pParent /*=NULL*/)
-	: CBaseDialog(IDD_LYRIC_DOWNLOAD_DIALOG, pParent)
+	: CBaseDialog(IDD_LYRIC_DOWNLOAD_DIALOG, pParent),
+      m_multi_source(theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_AUTO)
 {
 
 }
@@ -39,6 +41,8 @@ void CLyricDownloadDlg::ShowDownloadList()
 		m_down_list_ctrl.SetItemText(i, 2, m_down_list[i].artist.c_str());
 		m_down_list_ctrl.SetItemText(i, 3, m_down_list[i].album.c_str());
 		m_down_list_ctrl.SetItemText(i, 4, CPlayTime(m_down_list[i].duration).toString().c_str());
+        if (m_multi_source)
+            m_down_list_ctrl.SetItemText(i, 5, AutoLyricDownload::SourceName(m_down_list[i].source));
 	}
 }
 
@@ -54,15 +58,14 @@ bool CLyricDownloadDlg::SaveLyric(const wchar_t * path, CodeType code_type)
 	}
 
 	ofstream out_put{ path, std::ios::binary };
-    if (!out_put.is_open())
+    out_put << lyric_str;
+    out_put.close();
+    if (out_put.fail())
     {
-        out_put.close();
         const wstring& info = theApp.m_str_table.LoadText(L"MSG_LYRIC_SAVE_FAILED");
         MessageBox(info.c_str(), NULL, MB_ICONWARNING | MB_OK);
         return false;
 	}
-	out_put << lyric_str;
-    out_put.close();
 	return true;
 }
 
@@ -131,7 +134,9 @@ CString CLyricDownloadDlg::GetDialogName() const
 bool CLyricDownloadDlg::InitializeControls()
 {
     wstring temp;
-	if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
+    if (m_multi_source)
+        temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_DL_AUTO");
+    else if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_QQMUSIC)
 		temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_DL_QQMUSIC");
 	else
 		temp = theApp.m_str_table.LoadText(L"TITLE_LYRIC_DL");
@@ -274,7 +279,10 @@ BOOL CLyricDownloadDlg::OnInitDialog()
 	width1 = rect.Width() * 3 / 10;
 	width2 = rect.Width() * 2 / 10;
     width4 = rect.Width() / 10;
-	width3 = rect.Width() - theApp.DPI(20) - 1 - width0 - width1 - width2 - width4;
+    const int source_width = m_multi_source ? rect.Width() * 17 / 100 : 0;
+    width1 -= source_width / 3;
+    width2 -= source_width / 3;
+	width3 = rect.Width() - theApp.DPI(20) - 1 - width0 - width1 - width2 - width4 - source_width;
 
     m_down_list_ctrl.SetExtendedStyle(m_down_list_ctrl.GetExtendedStyle() | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_LABELTIP);
 	m_down_list_ctrl.InsertColumn(0, theApp.m_str_table.LoadText(L"TXT_SERIAL_NUMBER").c_str(), LVCFMT_LEFT, width0);
@@ -282,6 +290,8 @@ BOOL CLyricDownloadDlg::OnInitDialog()
 	m_down_list_ctrl.InsertColumn(2, theApp.m_str_table.LoadText(L"TXT_ARTIST").c_str(), LVCFMT_LEFT, width2);
 	m_down_list_ctrl.InsertColumn(3, theApp.m_str_table.LoadText(L"TXT_ALBUM").c_str(), LVCFMT_LEFT, width3);
 	m_down_list_ctrl.InsertColumn(4, theApp.m_str_table.LoadText(L"TXT_LENGTH").c_str(), LVCFMT_LEFT, width4);
+    if (m_multi_source)
+        m_down_list_ctrl.InsertColumn(5, theApp.m_str_table.LoadText(L"TXT_LYRIC_DL_SOURCE").c_str(), LVCFMT_LEFT, source_width);
 
 	//设置列表控件的提示总是置顶，用于解决如果弹出此窗口的父窗口具有置顶属性时，提示信息在窗口下面的问题
 	m_down_list_ctrl.GetToolTips()->SetWindowPos(&CWnd::wndTopMost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
@@ -317,15 +327,27 @@ BOOL CLyricDownloadDlg::OnInitDialog()
 
 void CLyricDownloadDlg::OnBnClickedSearchButton2()
 {
-	// TODO: 在此添加控件通知处理程序代码
+    if (m_search_thread_info || m_download_thread_info)
+        return;
     SetDlgItemText(IDC_STATIC_INFO, theApp.m_str_table.LoadText(L"TXT_LYRIC_DL_INFO_SEARCHING").c_str());
 	GetDlgItem(IDC_SEARCH_BUTTON2)->EnableWindow(FALSE);		//点击“搜索”后禁用该按钮
-	wstring keyword = CInternetCommon::URLEncode(m_song.artist + L' ' + m_song.title);	//搜索关键字为“艺术家 标题”，并将其转换成URL编码
-	CString url = theApp.GetLyricDownload()->GetSearchUrl(keyword, m_search_max_item).c_str();
-	m_search_thread_info.url = url;
-	m_search_thread_info.hwnd = GetSafeHwnd();
-	theApp.m_lyric_download_dialog_exit = false;
-	m_pSearchThread = AfxBeginThread(LyricSearchThreadFunc, &m_search_thread_info);
+    m_search_thread_info = std::make_shared<SearchThreadInfo>();
+    m_search_thread_info->song = m_song;
+    m_search_thread_info->multi_source = m_multi_source;
+    m_search_thread_info->result_count = m_search_max_item;
+    m_search_thread_info->hwnd = GetSafeHwnd();
+    if (!m_multi_source)
+    {
+        const wstring keyword = CInternetCommon::URLEncode(m_song.artist + L' ' + m_song.title);
+        m_search_thread_info->url = theApp.GetLyricDownload()->GetSearchUrl(keyword, m_search_max_item);
+    }
+    auto* task = new std::shared_ptr<SearchThreadInfo>(m_search_thread_info);
+    if (AfxBeginThread(LyricSearchThreadFunc, task) == nullptr)
+    {
+        delete task;
+        m_search_thread_info->rtn = CInternetCommon::FAILURE;
+        OnSearchComplate(reinterpret_cast<WPARAM>(m_search_thread_info.get()), 0);
+    }
 }
 
 
@@ -376,6 +398,7 @@ void CLyricDownloadDlg::OnNMRClickLyricDownList1(NMHDR *pNMHDR, LRESULT *pResult
 	{
 		//弹出右键菜单
         CMenu* pContextMenu = theApp.m_menu_mgr.GetMenu(MenuMgr::LdListMenu);
+        pContextMenu->EnableMenuItem(ID_LD_RELATE, MF_BYCOMMAND | (m_multi_source ? MF_GRAYED : MF_ENABLED));
         m_down_list_ctrl.ShowPopupMenu(pContextMenu, pNMItemActivate->iItem, this);
     }
 
@@ -385,34 +408,40 @@ void CLyricDownloadDlg::OnNMRClickLyricDownList1(NMHDR *pNMHDR, LRESULT *pResult
 
 void CLyricDownloadDlg::OnBnClickedDownloadSelected()
 {
-	// TODO: 在此添加控件通知处理程序代码
-	if (!IsItemSelectedValid())
-		return;
-
-	GetDlgItem(IDC_DOWNLOAD_SELECTED)->EnableWindow(FALSE);		//点击“下载选中项”后禁用该按钮
-	GetDlgItem(IDC_SELECTED_SAVE_AS)->EnableWindow(FALSE);		//点击“下载选中项”后禁用该按钮
-    SetID(m_down_list[m_item_selected].id);                     // 将选中项目的歌曲ID关联到歌曲
-	m_download_thread_info.hwnd = GetSafeHwnd();
-	m_download_thread_info.download_translate = m_download_translate;
-	m_download_thread_info.save_as = false;
-	m_download_thread_info.song_id = m_down_list[m_item_selected].id;
-	m_pDownThread = AfxBeginThread(LyricDownloadThreadFunc, &m_download_thread_info);
+    StartDownload(false);
 }
 
 
 void CLyricDownloadDlg::OnBnClickedSelectedSaveAs()
 {
-	// TODO: 在此添加控件通知处理程序代码
-	if (!IsItemSelectedValid())
-		return;
+    StartDownload(true);
+}
 
-	GetDlgItem(IDC_DOWNLOAD_SELECTED)->EnableWindow(FALSE);		//点击“下载选中项”后禁用该按钮
-	GetDlgItem(IDC_SELECTED_SAVE_AS)->EnableWindow(FALSE);		//点击“下载选中项”后禁用该按钮
-	m_download_thread_info.hwnd = GetSafeHwnd();
-	m_download_thread_info.download_translate = m_download_translate;
-	m_download_thread_info.save_as = true;
-	m_download_thread_info.song_id = m_down_list[m_item_selected].id;
-	m_pDownThread = AfxBeginThread(LyricDownloadThreadFunc, &m_download_thread_info);
+void CLyricDownloadDlg::StartDownload(bool save_as)
+{
+    if (!IsItemSelectedValid() || m_search_thread_info || m_download_thread_info)
+        return;
+
+    const auto& item = m_down_list[m_item_selected];
+    if (!m_multi_source && !save_as)
+        SetID(item.id);
+    GetDlgItem(IDC_DOWNLOAD_SELECTED)->EnableWindow(FALSE);
+    GetDlgItem(IDC_SELECTED_SAVE_AS)->EnableWindow(FALSE);
+    GetDlgItem(IDC_SEARCH_BUTTON2)->EnableWindow(FALSE);
+    m_download_thread_info = std::make_shared<DownloadThreadInfo>();
+    m_download_thread_info->hwnd = GetSafeHwnd();
+    m_download_thread_info->download_translate = m_download_translate;
+    m_download_thread_info->translation_on_same_line = theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line;
+    m_download_thread_info->save_as = save_as;
+    m_download_thread_info->item = item;
+    m_download_thread_info->multi_source = m_multi_source;
+    auto* task = new std::shared_ptr<DownloadThreadInfo>(m_download_thread_info);
+    if (AfxBeginThread(LyricDownloadThreadFunc, task) == nullptr)
+    {
+        delete task;
+        m_download_thread_info->status = DR_NETWORK_ERROR;
+        OnDownloadComplate(reinterpret_cast<WPARAM>(m_download_thread_info.get()), 0);
+    }
 }
 
 
@@ -425,6 +454,10 @@ void CLyricDownloadDlg::OnBnClickedDownloadTranslateCheck1()
 
 void CLyricDownloadDlg::OnDestroy()
 {
+    if (m_search_thread_info)
+        m_search_thread_info->canceled.store(true);
+    if (m_download_thread_info)
+        m_download_thread_info->canceled.store(true);
 	CBaseDialog::OnDestroy();
 
 	// TODO: 在此处添加消息处理程序代码
@@ -434,45 +467,56 @@ void CLyricDownloadDlg::OnDestroy()
 UINT CLyricDownloadDlg::LyricSearchThreadFunc(LPVOID lpParam)
 {
     CCommon::SetThreadLanguageList(theApp.m_str_table.GetLanguageTag());
-	SearchThreadInfo* pInfo = (SearchThreadInfo*)lpParam;
-    wstring url = pInfo->url;
-    wstring result;
-    int rtn = theApp.GetLyricDownload()->RequestSearch(url, result);        //发送歌曲搜索的网络请求
-    if (theApp.m_lyric_download_dialog_exit) return 0;
-    // 此处（以及大部分网络相关）有线程安全问题，HttpPost可能卡30s网络超时，要解决此问题CInternetSession的封装应当提供退出flag参数
-    // 此时如果歌词下载窗口关闭则pInfo会是野指针（比如关闭再打开此对话框会使得上面的检查无效）
-    pInfo->rtn = rtn;
-	pInfo->result = result;
-	::PostMessage(pInfo->hwnd, WM_SEARCH_COMPLATE, 0, 0);		//搜索完成后发送一个搜索完成的消息
-
-	return 0;
+    std::unique_ptr<std::shared_ptr<SearchThreadInfo>> task(static_cast<std::shared_ptr<SearchThreadInfo>*>(lpParam));
+    const auto& info = *task;
+    if (info->multi_source)
+    {
+        const bool ok = AutoLyricDownload::Search(info->song, info->items, info->result_count,
+            [&] { return info->canceled.load(); });
+        info->rtn = ok ? CInternetCommon::SUCCESS : CInternetCommon::FAILURE;
+    }
+    else
+    {
+        info->rtn = theApp.GetLyricDownload()->RequestSearch(info->url, info->result);
+    }
+    if (!info->canceled.load())
+        ::PostMessage(info->hwnd, WM_SEARCH_COMPLATE, reinterpret_cast<WPARAM>(info.get()), 0);
+    return 0;
 }
 
 UINT CLyricDownloadDlg::LyricDownloadThreadFunc(LPVOID lpParam)
 {
     CCommon::SetThreadLanguageList(theApp.m_str_table.GetLanguageTag());
-	DownloadThreadInfo* pInfo = (DownloadThreadInfo*)lpParam;
-    wstring song_id = pInfo->song_id;
-    bool download_translate = pInfo->download_translate;
-    wstring result;
-    bool rtn = theApp.GetLyricDownload()->DownloadLyric(song_id, result, download_translate);  //下载歌词
-    if (theApp.m_lyric_download_dialog_exit) return 0;
-    pInfo->success = rtn;
-	pInfo->result = result;
-	::PostMessage(pInfo->hwnd, WM_DOWNLOAD_COMPLATE, (WPARAM)pInfo->save_as, 0);		//下载完成后发送一个下载完成消息（wParam用于传递是否弹出“另存为”对话框）
-	return 0;
+    std::unique_ptr<std::shared_ptr<DownloadThreadInfo>> task(static_cast<std::shared_ptr<DownloadThreadInfo>*>(lpParam));
+    const auto& info = *task;
+    if (info->multi_source)
+    {
+        info->status = AutoLyricDownload::Download(info->item, info->download_translate,
+            info->translation_on_same_line, info->result);
+    }
+    else
+    {
+        const bool ok = theApp.GetLyricDownload()->DownloadLyric(info->item.id, info->result, info->download_translate);
+        info->status = ok && !info->result.empty() ? DR_SUCCESS : DR_NETWORK_ERROR;
+    }
+    if (!info->canceled.load())
+        ::PostMessage(info->hwnd, WM_DOWNLOAD_COMPLATE, reinterpret_cast<WPARAM>(info.get()), 0);
+    return 0;
 }
 
 
 afx_msg LRESULT CLyricDownloadDlg::OnSearchComplate(WPARAM wParam, LPARAM lParam)
 {
+    if (!m_search_thread_info || wParam != reinterpret_cast<WPARAM>(m_search_thread_info.get()))
+        return 0;
+    const auto task = std::move(m_search_thread_info);
 	//响应WM_SEARCH_CONPLATE消息
 	GetDlgItem(IDC_SEARCH_BUTTON2)->EnableWindow(TRUE);	//搜索完成之后启用该按钮
-	m_search_result = m_search_thread_info.result;
-    if(m_search_thread_info.rtn != CInternetCommon::SUCCESS)
+	m_search_result = std::move(task->result);
+    if(task->rtn != CInternetCommon::SUCCESS)
         SetDlgItemText(IDC_STATIC_INFO, theApp.m_str_table.LoadText(L"TXT_LYRIC_DL_INFO").c_str());
 
-    switch (m_search_thread_info.rtn)
+    switch (task->rtn)
     {
     case CInternetCommon::FAILURE:
     {
@@ -494,15 +538,21 @@ afx_msg LRESULT CLyricDownloadDlg::OnSearchComplate(WPARAM wParam, LPARAM lParam
 	out_put << CCommon::UnicodeToStr(m_search_result, CodeType::UTF8);
 #endif // DEBUG
 
-	theApp.GetLyricDownload()->DisposeSearchResult(m_down_list, m_search_result);		//处理返回的结果
+    if (m_multi_source)
+        m_down_list = std::move(task->items);
+    else
+        theApp.GetLyricDownload()->DisposeSearchResult(m_down_list, m_search_result);
 	ShowDownloadList();			//将搜索的结果显示在列表控件中
 
 	//计算搜索结果中最佳匹配项目
 	int best_matched;
 	bool id_releated{ false };
 	std::wstring song_id;
-    CSongDataManager::GetInstance().GetSongID(m_song, song_id);  // 从媒体库读取id
-	m_song.SetSongId(song_id);
+    if (!m_multi_source)
+    {
+        CSongDataManager::GetInstance().GetSongID(m_song, song_id);
+        m_song.SetSongId(song_id);
+    }
     if (!song_id.empty())   //如果当前歌曲已经有关联的ID，则根据该ID在搜索结果列表中查找对应的项目
 	{
 		for (size_t i{}; i<m_down_list.size(); i++)
@@ -515,21 +565,29 @@ afx_msg LRESULT CLyricDownloadDlg::OnSearchComplate(WPARAM wParam, LPARAM lParam
 			}
 		}
 	}
-	if(!id_releated)
+    if (m_multi_source)
+        best_matched = AutoLyricDownload::BestMatch(task->song, m_down_list);
+    else if (!id_releated)
 		best_matched = CLyricDownloadCommon::SelectMatchedItem(m_down_list, m_song.title, m_song.artist, m_song.album, GetLyricFileName(), true);
     wstring info;
 	m_unassciate_lnk.ShowWindow(SW_HIDE);
     SongInfo song_info_ori{ CSongDataManager::GetInstance().GetSongInfo3(m_song) };
 	if (m_down_list.empty())
     {
-        song_info_ori.SetNoOnlineLyric(true);
-        CSongDataManager::GetInstance().AddItem(song_info_ori);
+        if (!m_multi_source)
+        {
+            song_info_ori.SetNoOnlineLyric(true);
+            CSongDataManager::GetInstance().AddItem(song_info_ori);
+        }
         info = theApp.m_str_table.LoadText(L"TXT_LYRIC_DL_INFO_SEARCH_NO_SONG");
     }
 	else if (best_matched == -1)
     {
-        song_info_ori.SetNoOnlineLyric(true);
-        CSongDataManager::GetInstance().AddItem(song_info_ori);
+        if (!m_multi_source)
+        {
+            song_info_ori.SetNoOnlineLyric(true);
+            CSongDataManager::GetInstance().AddItem(song_info_ori);
+        }
         info = theApp.m_str_table.LoadText(L"TXT_LYRIC_DL_INFO_SEARCH_NO_MATCHED");
     }
 	else if(id_releated)
@@ -543,59 +601,47 @@ afx_msg LRESULT CLyricDownloadDlg::OnSearchComplate(WPARAM wParam, LPARAM lParam
     SetDlgItemText(IDC_STATIC_INFO, info.c_str());
 	//自动选中列表中最佳匹配的项目
 	m_down_list_ctrl.SetFocus();
-	m_down_list_ctrl.SetItemState(best_matched, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);	//选中行
-	m_down_list_ctrl.EnsureVisible(best_matched, FALSE);		//使选中行保持可见
+    if (best_matched >= 0)
+    {
+        m_down_list_ctrl.SetItemState(best_matched, LVIS_FOCUSED | LVIS_SELECTED, LVIS_FOCUSED | LVIS_SELECTED);
+        m_down_list_ctrl.EnsureVisible(best_matched, FALSE);
+    }
 	m_item_selected = best_matched;
 	return 0;
 }
 
 
-void CLyricDownloadDlg::OnCancel()
-{
-	// TODO: 在此添加专用代码和/或调用基类
-	theApp.m_lyric_download_dialog_exit = true;
-	if (m_pSearchThread != nullptr)
-		WaitForSingleObject(m_pSearchThread->m_hThread, 1000);	//等待线程退出
-	if (m_pDownThread != nullptr)
-		WaitForSingleObject(m_pDownThread->m_hThread, 1000);	//等待线程退出
-	CBaseDialog::OnCancel();
-}
-
-
-void CLyricDownloadDlg::OnOK()
-{
-	// TODO: 在此添加专用代码和/或调用基类
-	theApp.m_lyric_download_dialog_exit = true;
-	if (m_pSearchThread != nullptr)
-		WaitForSingleObject(m_pSearchThread->m_hThread, 1000);	//等待线程退出
-	if (m_pDownThread != nullptr)
-		WaitForSingleObject(m_pDownThread->m_hThread, 1000);	//等待线程退出
-	CBaseDialog::OnOK();
-}
-
-
 afx_msg LRESULT CLyricDownloadDlg::OnDownloadComplate(WPARAM wParam, LPARAM lParam)
 {
-	m_lyric_str = m_download_thread_info.result;
+    if (!m_download_thread_info || wParam != reinterpret_cast<WPARAM>(m_download_thread_info.get()))
+        return 0;
+    const auto task = std::move(m_download_thread_info);
+    m_lyric_str = std::move(task->result);
+    GetDlgItem(IDC_SEARCH_BUTTON2)->EnableWindow(TRUE);
 	GetDlgItem(IDC_DOWNLOAD_SELECTED)->EnableWindow(TRUE);		//下载完成后启用该按钮
 	GetDlgItem(IDC_SELECTED_SAVE_AS)->EnableWindow(TRUE);		//下载完成后启用该按钮
-	if (!m_download_thread_info.success || m_lyric_str.empty())
+	if (task->status == DR_NETWORK_ERROR)
 	{
         const wstring& info = theApp.m_str_table.LoadText(L"MSG_NETWORK_LYRIC_DOWNLOAD_FAILED");
         MessageBox(info.c_str(), NULL, MB_ICONWARNING);
 		return 0;
 	}
-	if (!theApp.GetLyricDownload()->DisposeLryic(m_lyric_str, m_download_translate))
+	if (task->status != DR_SUCCESS ||
+        (!m_multi_source && !theApp.GetLyricDownload()->DisposeLryic(m_lyric_str, task->download_translate)))
 	{
         const wstring& info = theApp.m_str_table.LoadText(L"MSG_NETWORK_SONG_NO_LYRIC");
         MessageBox(info.c_str(), NULL, MB_ICONWARNING);
 		return 0;
 	}
 
-	CLyricDownloadCommon::AddLyricTag(m_lyric_str, m_down_list[m_item_selected].id, m_down_list[m_item_selected].title, m_down_list[m_item_selected].artist, m_down_list[m_item_selected].album);
+    if (!m_multi_source)
+    {
+        const auto& item = task->item;
+        CLyricDownloadCommon::AddLyricTag(m_lyric_str, item.id, item.title, item.artist, item.album);
+    }
 
 	//保存歌词
-	if (wParam == 0)		//wParam为0时不弹出“另存为对话框”
+    if (!task->save_as)
 	{
         if (!m_save_to_song_folder && !CCommon::FolderExist(theApp.m_lyric_setting_data.AbsoluteLyricPath()))
         {
@@ -612,7 +658,7 @@ afx_msg LRESULT CLyricDownloadDlg::OnDownloadComplate(WPARAM wParam, LPARAM lPar
 		}
 		if (!SaveLyric(saved_path.c_str(), m_save_code))	//保存歌词
 			return 0;
-		if (m_download_translate)
+		if (!m_multi_source && task->download_translate)
 		{
 			auto lyric_type = CLyrics::LyricType::LY_LRC;
 			if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_NETEASE)
@@ -656,7 +702,7 @@ afx_msg LRESULT CLyricDownloadDlg::OnDownloadComplate(WPARAM wParam, LPARAM lPar
 			if (!SaveLyric(saved_path.c_str(), save_code))	//保存歌词
 				return 0;
 
-			if (m_download_translate)
+			if (!m_multi_source && task->download_translate)
 			{
 				auto lyric_type = CLyrics::LyricType::LY_LRC;
 				if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_NETEASE)
@@ -764,7 +810,9 @@ void CLyricDownloadDlg::OnLdViewOnline()
 	{
 		//获取网易云音乐中该歌曲的在线接听网址
 
-		wstring song_url{ theApp.GetLyricDownload()->GetOnlineUrl(m_down_list[m_item_selected].id) };
+		const auto& item = m_down_list[m_item_selected];
+        const wstring song_url = m_multi_source ? AutoLyricDownload::OnlineUrl(item) :
+            theApp.GetLyricDownload()->GetOnlineUrl(item.id);
 		//打开超链接
 		ShellExecute(NULL, _T("open"), song_url.c_str(), NULL, NULL, SW_SHOW);
 	}
@@ -806,40 +854,48 @@ void CLyricDownloadDlg::OnNMClickUnassociateLink(NMHDR *pNMHDR, LRESULT *pResult
 
 void CLyricDownloadDlg::OnLdPreview()
 {
-	// TODO: 在此添加命令处理程序代码
+    if (!IsItemSelectedValid() || m_download_thread_info || m_search_thread_info)
+        return;
 
-	//下载歌词
-	const CLyricDownloadCommon::ItemInfo& item{ m_down_list[m_item_selected] };
-	bool success{ false };
-	wstring result;
-	{
-		CWaitCursor wait_cursor;
-		success = theApp.GetLyricDownload()->DownloadLyric(item.id, result, m_download_translate);		//下载歌词
-	}
+    const auto& item = m_down_list[m_item_selected];
+    wstring result;
+    DownloadResult status = DR_SUCCESS;
+    {
+        CWaitCursor wait_cursor;
+        if (m_multi_source)
+        {
+            status = AutoLyricDownload::Download(item, m_download_translate,
+                theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line, result);
+        }
+        else if (!theApp.GetLyricDownload()->DownloadLyric(item.id, result, m_download_translate) || result.empty())
+        {
+            status = DR_NETWORK_ERROR;
+        }
+    }
 
-	//如果不成功弹出消息对话框
-	if (!success || result.empty())
-	{
+    if (status == DR_NETWORK_ERROR)
+    {
         const wstring& info = theApp.m_str_table.LoadText(L"MSG_NETWORK_LYRIC_DOWNLOAD_FAILED");
         MessageBox(info.c_str(), NULL, MB_ICONWARNING);
-		return;
-	}
-	if (!theApp.GetLyricDownload()->DisposeLryic(result, m_download_translate))
-	{
+        return;
+    }
+    if (status != DR_SUCCESS ||
+        (!m_multi_source && !theApp.GetLyricDownload()->DisposeLryic(result, m_download_translate)))
+    {
         const wstring& info = theApp.m_str_table.LoadText(L"MSG_NETWORK_SONG_NO_LYRIC");
         MessageBox(info.c_str(), NULL, MB_ICONWARNING);
-		return;
-	}
+        return;
+    }
 
-	//添加歌词标签
-	CLyricDownloadCommon::AddLyricTag(result, item.id, item.title, item.artist, item.album);
-
-	CLyrics lyrics;
-	auto lyric_type = CLyrics::LyricType::LY_LRC;
-	if (theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_NETEASE)
-		lyric_type = CLyrics::LyricType::LY_LRC_NETEASE;
-	lyrics.LyricsFromRowString(result, lyric_type);
-	result = lyrics.GetLyricsString2(theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line);
+    if (!m_multi_source)
+    {
+        CLyricDownloadCommon::AddLyricTag(result, item.id, item.title, item.artist, item.album);
+        const auto lyric_type = theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_NETEASE ?
+            CLyrics::LyricType::LY_LRC_NETEASE : CLyrics::LyricType::LY_LRC;
+        CLyrics lyrics;
+        lyrics.LyricsFromRowString(result, lyric_type);
+        result = lyrics.GetLyricsString2(theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line);
+    }
 
     // 显示预览窗口
     CMessageDlg dlg(L"LrcPreviewDlg");
@@ -854,7 +910,7 @@ void CLyricDownloadDlg::OnLdPreview()
 void CLyricDownloadDlg::OnLdRelate()
 {
     // TODO: 在此添加命令处理程序代码
-    if (m_item_selected >= 0 && m_item_selected < static_cast<int>(m_down_list.size()))
+    if (!m_multi_source && IsItemSelectedValid())
     {
         SetID(m_down_list[m_item_selected].id);     // 将选中项目的歌曲ID关联到歌曲
     }

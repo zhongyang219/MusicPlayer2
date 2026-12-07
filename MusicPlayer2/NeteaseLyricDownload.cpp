@@ -7,7 +7,7 @@ using json = nlohmann::json;
 std::wstring CNeteaseLyricDownload::GetSearchUrl(const std::wstring& key_words, int result_count)
 {
 	CString url;
-	url.Format(L"http://music.163.com/api/search/get/?s=%s&limit=%d&type=1&offset=0", key_words.c_str(), result_count);
+	url.Format(L"https://music.163.com/api/search/get/?s=%s&limit=%d&type=1&offset=0", key_words.c_str(), result_count);
 	return url.GetString();
 }
 
@@ -72,7 +72,7 @@ std::wstring CNeteaseLyricDownload::GetAlbumCoverURL(const wstring& song_id)
 		return wstring();
 	//获取专辑封面接口的URL
 	wchar_t buff[256];
-	swprintf_s(buff, L"http://music.163.com/api/song/detail/?id=%s&ids=%%5B%s%%5D&csrf_token=", song_id.c_str(), song_id.c_str());
+	swprintf_s(buff, L"https://music.163.com/api/song/detail/?id=%s&ids=%%5B%s%%5D&csrf_token=", song_id.c_str(), song_id.c_str());
 	wstring contents;
 	//将URL内容保存到内存
 	if (!CInternetCommon::GetURL(wstring(buff), contents))
@@ -113,10 +113,11 @@ bool CNeteaseLyricDownload::DownloadLyric(const wstring& song_id, wstring& resul
 {
 	std::wstring lyric_url;
 	if (!download_translate)
-		lyric_url = L"http://music.163.com/api/song/media?id=" + song_id;
+		lyric_url = L"https://music.163.com/api/song/media?id=" + song_id;
 	else
-		lyric_url = L"http://music.163.com/api/song/lyric?os=osx&id=" + song_id + L"&lv=-1&kv=-1&tv=-1";
-	return CInternetCommon::GetURL(lyric_url, result);
+		lyric_url = L"https://music.163.com/api/song/lyric?os=osx&id=" + song_id + L"&lv=-1&kv=-1&tv=-1";
+    DWORD status{};
+    return CInternetCommon::SendHttpRequest(false, lyric_url, result, {}, {}, false, 5000, &status) == CInternetCommon::SUCCESS;
 }
 
 bool CNeteaseLyricDownload::DisposeLryic(wstring& lyric_str, bool download_translate)

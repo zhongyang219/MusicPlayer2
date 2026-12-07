@@ -11,7 +11,7 @@ enum DownloadResult     //下载结果
 #define  NORMAL_CONNECT INTERNET_FLAG_KEEP_CONNECTION
 #define  SECURE_CONNECT NORMAL_CONNECT | INTERNET_FLAG_SECURE
 #define  NORMAL_REQUEST INTERNET_FLAG_RELOAD | INTERNET_FLAG_DONT_CACHE 
-#define  SECURE_REQUEST NORMAL_REQUEST | INTERNET_FLAG_SECURE | INTERNET_FLAG_IGNORE_CERT_CN_INVALID
+#define  SECURE_REQUEST NORMAL_REQUEST | INTERNET_FLAG_SECURE
 
 class CInternetCommon
 {
@@ -51,7 +51,8 @@ public:
      * @param   custom_ua 是否使用自定义用户代理
      * @return 
      */
-    static int SendHttpRequest(bool post, const wstring& str_url, wstring& result, const string& body, const wstring& headers, bool custom_ua = false);
+    static int SendHttpRequest(bool post, const wstring& str_url, wstring& result, const string& body, const wstring& headers,
+                               bool custom_ua = false, DWORD timeout_ms = 0, DWORD* status = nullptr, DWORD* retry_after = nullptr);
 
 	static void DeleteStrSlash(wstring& str);		//如果字符串中的“\"”，删除字符串中的反斜杠
 

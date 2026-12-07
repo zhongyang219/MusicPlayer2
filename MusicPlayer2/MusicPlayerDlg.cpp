@@ -18,6 +18,7 @@
 #include "MusicPlayerCmdHelper.h"
 #include "AddToPlaylistDlg.h"
 #include "LyricRelateDlg.h"
+#include "AutoLyricDownload.h"
 #include "SongDataManager.h"
 #include "RenameDlg.h"
 #include "PropertyDlgHelper.h"
@@ -242,6 +243,7 @@ BEGIN_MESSAGE_MAP(CMusicPlayerDlg, CMainDialogBase)
     ON_COMMAND(ID_FORMAT_CONVERT1, &CMusicPlayerDlg::OnFormatConvert1)
     ON_MESSAGE(WM_SETTINGS_APPLIED, &CMusicPlayerDlg::OnSettingsApplied)
     ON_MESSAGE(WM_ALBUM_COVER_DOWNLOAD_COMPLETE, &CMusicPlayerDlg::OnAlbumCoverDownloadComplete)
+    ON_MESSAGE(WM_AUTO_LYRIC_DOWNLOAD_COMPLETE, &CMusicPlayerDlg::OnAutoLyricDownloadComplete)
     ON_WM_DWMCOLORIZATIONCOLORCHANGED()
     ON_COMMAND(ID_SUPPORTED_FORMAT, &CMusicPlayerDlg::OnSupportedFormat)
     ON_COMMAND(ID_SWITCH_UI, &CMusicPlayerDlg::OnSwitchUi)
@@ -1337,14 +1339,7 @@ void CMusicPlayerDlg::ApplyApperanceSettings(const ApperanceSettingData& apperen
 
 void CMusicPlayerDlg::ApplyGeneralSettings(const GeneralSettingData& general_data, bool auto_run_changed, bool auto_run)
 {
-    bool lyric_download_service_changed{ theApp.m_general_setting_data.lyric_download_service != general_data.lyric_download_service };
-
     theApp.m_general_setting_data = general_data;
-
-    if (lyric_download_service_changed)
-    {
-        theApp.InitLyricDownload();
-    }
 
     if (auto_run_changed)
         theApp.SetAutoRun(auto_run);
@@ -2147,7 +2142,6 @@ BOOL CMusicPlayerDlg::OnInitDialog()
     LoadConfig();
     LoadUiData();
 
-    theApp.InitLyricDownload();
 
     // 载入&初始化最近播放列表列表
     CRecentList::Instance().LoadData();
@@ -4411,7 +4405,25 @@ UINT CMusicPlayerDlg::DownloadLyricAndCoverThreadFunc(LPVOID lpParam)
 
     bool download_cover{ theApp.m_general_setting_data.auto_download_album_cover && !CPlayer::GetInstance().AlbumCoverExist() && !song_info_ori.is_cue && !song_info_ori.NoOnlineAlbumCover() };
     bool midi_lyric{ CPlayer::GetInstance().IsMidi() && theApp.m_play_setting_data.midi_use_inner_lyric };
-    bool download_lyric{ theApp.m_general_setting_data.auto_download_lyric && CPlayer::GetInstance().m_Lyrics.IsEmpty() && !midi_lyric && !song_info_ori.NoOnlineLyric() };
+    const bool multi_source = theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_AUTO;
+    bool download_lyric{ theApp.m_general_setting_data.auto_download_lyric && CPlayer::GetInstance().m_Lyrics.IsEmpty() && !midi_lyric };
+    if (download_lyric && multi_source)
+    {
+        const auto path = AutoLyricDownload::OutputPath(song_info_ori, theApp.m_general_setting_data.save_lyric_to_song_folder);
+        wstring lyrics;
+        if (!CCommon::FileExist(path) &&
+            AutoLyricDownload::Find(song_info_ori, true, theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line,
+                lyrics, [] { return false; }) == DR_SUCCESS &&
+            AutoLyricDownload::SaveNewFile(path, lyrics))
+        {
+            song_info_ori = CSongDataManager::GetInstance().GetSongInfo3(song_info_ori);
+            song_info_ori.lyric_file = path;
+            song_info_ori.SetNoOnlineLyric(false);
+            CSongDataManager::GetInstance().AddItem(song_info_ori);
+            ::PostMessage(theApp.m_pMainWnd->GetSafeHwnd(), WM_AUTO_LYRIC_DOWNLOAD_COMPLETE, 0, 0);
+        }
+    }
+    download_lyric = download_lyric && !multi_source && !song_info_ori.NoOnlineLyric();
     CLyricDownloadCommon::ItemInfo match_item;
     if (download_cover || download_lyric)
     {
@@ -4428,7 +4440,8 @@ UINT CMusicPlayerDlg::DownloadLyricAndCoverThreadFunc(LPVOID lpParam)
             if (result == DR_DOWNLOAD_ERROR)     //如果搜索歌曲失败，则标记为没有在线歌词和专辑封面
             {
                 song_info_ori.SetNoOnlineAlbumCover(true);
-                song_info_ori.SetNoOnlineLyric(true);
+                if (!multi_source)
+                    song_info_ori.SetNoOnlineLyric(true);
                 CSongDataManager::GetInstance().AddItem(song_info_ori);
             }
             return 0;
@@ -4968,6 +4981,18 @@ afx_msg LRESULT CMusicPlayerDlg::OnAlbumCoverDownloadComplete(WPARAM wParam, LPA
     //导致专辑封面背景是黑色的，因此通过发送消息放到主线程中处理
     CPlayer::GetInstance().AlbumCoverGaussBlur();
 
+    return 0;
+}
+
+afx_msg LRESULT CMusicPlayerDlg::OnAutoLyricDownloadComplete(WPARAM wParam, LPARAM lParam)
+{
+    auto& player = CPlayer::GetInstance();
+    if (player.m_Lyrics.IsEmpty())
+    {
+        const auto song = CSongDataManager::GetInstance().GetSongInfo3(player.GetCurrentSongInfo());
+        if (CCommon::FileExist(song.lyric_file))
+            player.IniLyrics(song.lyric_file);
+    }
     return 0;
 }
 

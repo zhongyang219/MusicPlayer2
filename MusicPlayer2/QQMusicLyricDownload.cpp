@@ -95,7 +95,9 @@ bool CQQMusicLyricDownload::DownloadLyric(const wstring& song_id, wstring& resul
 {
     CString lyric_url;
     lyric_url.Format(L"https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=%s&format=json&nobase64=1", song_id.c_str());
-    int rtn = CInternetCommon::HttpGet(lyric_url.GetString(), result, L"Referer: https://y.qq.com/\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    DWORD status{};
+    int rtn = CInternetCommon::SendHttpRequest(false, lyric_url.GetString(), result, {},
+        L"Referer: https://y.qq.com/\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)", false, 5000, &status);
     return rtn == CInternetCommon::SUCCESS;
 }
 
@@ -108,7 +110,7 @@ bool CQQMusicLyricDownload::DisposeLryic(wstring& lyric_str, bool download_trans
         if (lyric_str.empty())
             return false;
 
-        if (download_translate)
+        if (download_translate && res_json.contains("trans") && res_json["trans"].is_string())
         {
             std::wstring trans = CCommon::StrToUnicode(res_json.at("trans").get<std::string>(), CodeType::UTF8);
             if (!trans.empty())

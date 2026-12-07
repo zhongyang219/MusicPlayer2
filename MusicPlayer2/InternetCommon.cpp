@@ -29,7 +29,7 @@ wstring CInternetCommon::URLEncode(const wstring & wstr)
 			result.push_back(static_cast<wchar_t>(ch));
 		else
 		{
-			swprintf_s(buff, L"%%%x", static_cast<unsigned char>(ch));
+			swprintf_s(buff, L"%%%02X", static_cast<unsigned char>(ch));
 			result += buff;
 		}
 	}
@@ -102,13 +102,20 @@ int CInternetCommon::HttpPost(const wstring& str_url, wstring& result, const wst
     return SendHttpRequest(true, str_url, result, tmp, headers, custom_ua);
 }
 
-int CInternetCommon::SendHttpRequest(bool post, const wstring & str_url, wstring & result, const string& body, const wstring& headers, bool custom_ua)
+int CInternetCommon::SendHttpRequest(bool post, const wstring & str_url, wstring & result, const string& body, const wstring& headers,
+                                    bool custom_ua, DWORD timeout_ms, DWORD* status, DWORD* retry_after)
 {
     wstring log_info = post ? L"http post: " : L"http get: ";
     log_info += str_url;
     theApp.WriteLog(log_info, NonCategorizedSettingData::LT_NORMAL);
 
 	CInternetSession session;
+    if (timeout_ms != 0)
+    {
+        session.SetOption(INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+        session.SetOption(INTERNET_OPTION_SEND_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+        session.SetOption(INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+    }
 	CHttpConnection* pConnection{};
 	CHttpFile* pFile{};
 	CString strServer;
@@ -135,14 +142,21 @@ int CInternetCommon::SendHttpRequest(bool post, const wstring & str_url, wstring
 			(dwServiceType == AFX_INET_SERVICE_HTTP ? NORMAL_REQUEST : SECURE_REQUEST));
         
 		pFile->SendRequest(headers.empty() ? NULL : headers.c_str(), headers.size(), body.empty() ? NULL : (LPVOID)body.c_str(), body.size());
+        if (status != nullptr && !pFile->QueryInfoStatusCode(*status))
+            *status = 0;
+        if (retry_after != nullptr)
+        {
+            DWORD size = sizeof(*retry_after);
+            if (!pFile->QueryInfo(HTTP_QUERY_RETRY_AFTER | HTTP_QUERY_FLAG_NUMBER, retry_after, &size))
+                *retry_after = 0;
+        }
 
-		CString content;
-		CString data;
-		while (pFile->ReadString(data))
-		{
-			content += data;
-		}
-		result = CCommon::StrToUnicode(string{ (const char*)content.GetString() }, CodeType::UTF8);
+        std::string content;
+        char buffer[4096];
+        UINT count;
+        while ((count = pFile->Read(buffer, sizeof(buffer))) != 0)
+            content.append(buffer, count);
+        result = CCommon::StrToUnicode(content, CodeType::UTF8);
 
 
 		pFile->Close();
@@ -153,9 +167,7 @@ int CInternetCommon::SendHttpRequest(bool post, const wstring & str_url, wstring
 	}
 	catch (CInternetException* e)
 	{
-		pFile->Close();
 		delete pFile;
-		pConnection->Close();
 		delete pConnection;
 		session.Close();
 		DWORD dwErrorCode = e->m_dwError;
@@ -173,6 +185,8 @@ int CInternetCommon::SendHttpRequest(bool post, const wstring & str_url, wstring
 		else
 			return FAILURE;
 	}
+    if (status != nullptr && *status != HTTP_STATUS_OK)
+        return FAILURE;
 	return SUCCESS;
 }
 

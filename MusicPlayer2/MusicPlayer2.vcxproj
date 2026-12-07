@@ -459,6 +459,8 @@
     <ClInclude Include="InternetCommon.h" />
     <ClInclude Include="ListCtrlEx.h" />
     <ClInclude Include="LyricDownloadCommon.h" />
+    <ClInclude Include="AutoLyricDownload.h" />
+    <ClInclude Include="LyricMatch.h" />
     <ClInclude Include="LyricBatchDownloadDlg.h" />
     <ClInclude Include="LyricDownloadDlg.h" />
     <ClInclude Include="LyricEditDlg.h" />
@@ -708,6 +710,7 @@
     <ClCompile Include="InternetCommon.cpp" />
     <ClCompile Include="ListCtrlEx.cpp" />
     <ClCompile Include="LyricDownloadCommon.cpp" />
+    <ClCompile Include="AutoLyricDownload.cpp" />
     <ClCompile Include="LyricBatchDownloadDlg.cpp" />
     <ClCompile Include="LyricDownloadDlg.cpp" />
     <ClCompile Include="LyricEditDlg.cpp" />

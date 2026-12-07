@@ -531,6 +531,12 @@
     <ClInclude Include="LyricDownloadCommon.h">
       <Filter>公共的类\LyricDownloadCommon</Filter>
     </ClInclude>
+    <ClInclude Include="AutoLyricDownload.h">
+      <Filter>公共的类\LyricDownloadCommon</Filter>
+    </ClInclude>
+    <ClInclude Include="LyricMatch.h">
+      <Filter>公共的类\LyricDownloadCommon</Filter>
+    </ClInclude>
     <ClInclude Include="EditEx.h">
       <Filter>派生的控件类\EditEx</Filter>
     </ClInclude>
@@ -1263,6 +1269,9 @@
       <Filter>公共的类\DrawCommon</Filter>
     </ClCompile>
     <ClCompile Include="LyricDownloadCommon.cpp">
+      <Filter>公共的类\LyricDownloadCommon</Filter>
+    </ClCompile>
+    <ClCompile Include="AutoLyricDownload.cpp">
       <Filter>公共的类\LyricDownloadCommon</Filter>
     </ClCompile>
     <ClCompile Include="EditEx.cpp">

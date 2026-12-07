@@ -174,9 +174,10 @@
                   </verticalLayout>
                 </horizontalLayout>
               </rectangle>
-              <verticalLayout id="onlineServiceOptionGroup" margin-left="52" margin-right="16" height="72">
+              <verticalLayout id="onlineServiceOptionGroup" margin-left="52" margin-right="16" height="108">
                 <radioButton id="onlineServiceNetEaseBtn" text="%(TXT_OPT_DATA_NETEASE_CLOUD_MUSIC)" group="2"/>
                 <radioButton id="onlineServiceQQMusicBtn" text="%(TXT_OPT_DATA_QQ_MUSIC)" group="2"/>
+                <radioButton id="onlineServiceAutoLyricsBtn" text="%(TXT_OPT_DATA_AUTO_LYRIC_SOURCE)" group="2"/>
               </verticalLayout>
 
             </verticalLayout>

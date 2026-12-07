@@ -4,6 +4,7 @@
 #include "ListCtrlEx.h"
 #include "SongInfo.h"
 #include "BaseDialog.h"
+#include <atomic>
 
 
 // CLyricDownloadDlg 对话框
@@ -29,9 +30,13 @@ public:
 	{
 		wstring url;
 		wstring result;
-		int rtn;
-		HWND hwnd;
-		//bool exit;
+        SongInfo song;
+        std::vector<CLyricDownloadCommon::ItemInfo> items;
+        int result_count{};
+        int rtn{};
+        HWND hwnd{};
+        bool multi_source{};
+        std::atomic<bool> canceled{};
 	};
 	//歌词搜索线程函数
 	static UINT LyricSearchThreadFunc(LPVOID lpParam);
@@ -39,19 +44,21 @@ public:
 	//用于向歌词下载线程传递数据的结构体
 	struct DownloadThreadInfo
 	{
-		wstring song_id;
+        CLyricDownloadCommon::ItemInfo item;
 		wstring result;
-		bool success;
-		bool download_translate;
-		bool save_as;		//下载完成后是弹出“另存为”对话框还是直接保存
-		HWND hwnd;
-		//bool exit;
+        DownloadResult status{};
+        bool download_translate{};
+        bool translation_on_same_line{};
+        bool save_as{};
+        HWND hwnd{};
+        bool multi_source{};
+        std::atomic<bool> canceled{};
 	};
 	//歌词下载线程函数
 	static UINT LyricDownloadThreadFunc(LPVOID lpParam);
 
-	SearchThreadInfo m_search_thread_info;
-	DownloadThreadInfo m_download_thread_info;
+    std::shared_ptr<SearchThreadInfo> m_search_thread_info;
+    std::shared_ptr<DownloadThreadInfo> m_download_thread_info;
 
 protected:
     SongInfo m_song;       //要查找歌词的歌曲
@@ -65,15 +72,13 @@ protected:
 	bool m_save_to_song_folder{ true };		//是否保存到歌曲所在目录
 	CodeType m_save_code{};		//保存的编码格式
 	int m_search_max_item{ 30 };		//查找歌曲时返回的最大数量
+    const bool m_multi_source;
 
 	CListCtrlEx m_down_list_ctrl;
 	CButton m_download_translate_chk;
 	CComboBox m_save_code_combo;
 	//CToolTipCtrl m_tool_tip;		//鼠标指向时的工具提示
 	CLinkCtrl m_unassciate_lnk;
-
-	CWinThread* m_pSearchThread;		//搜索歌词的线程
-	CWinThread* m_pDownThread;			//下载歌词的线程
 
 	void ShowDownloadList();		//将搜索结果显示出来
 	bool SaveLyric(const wchar_t* path, CodeType code_type);	//保存歌词
@@ -95,6 +100,7 @@ protected:
 
 private:
 	bool IsItemSelectedValid() const;
+    void StartDownload(bool save_as);
 
 public:
 	virtual BOOL OnInitDialog();
@@ -108,8 +114,6 @@ public:
 	afx_msg void OnDestroy();
 protected:
 	afx_msg LRESULT OnSearchComplate(WPARAM wParam, LPARAM lParam);
-	virtual void OnCancel();
-	virtual void OnOK();
 	afx_msg LRESULT OnDownloadComplate(WPARAM wParam, LPARAM lParam);
 public:
 	afx_msg void OnBnClickedSaveToSongFolder1();
