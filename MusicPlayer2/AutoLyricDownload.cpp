@@ -172,9 +172,9 @@ namespace AutoLyricDownload
         return directory + name + L".lrc";
     }
 
-    bool SaveNewFile(const wstring& path, const wstring& lyrics)
+    bool SaveNewFile(const wstring& path, const wstring& lyrics, CodeType code_type, bool* char_cannot_convert)
     {
-        const std::string bytes = CCommon::UnicodeToStr(lyrics, CodeType::UTF8);
+        const std::string bytes = CCommon::UnicodeToStr(lyrics, code_type, char_cannot_convert);
         const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
             return false;
@@ -241,6 +241,7 @@ namespace AutoLyricDownload
 
     DownloadResult Download(const Item& item, bool translate, bool translation_on_same_line, wstring& lyrics)
     {
+        lyrics.clear();
         wstring lrc = item.synced_lyrics;
         wstring translation;
         if (item.source != Source::LRCLIB)
@@ -291,6 +292,7 @@ namespace AutoLyricDownload
     DownloadResult Find(const SongInfo& song, bool translate, bool translation_on_same_line, wstring& lyrics,
                         const std::function<bool()>& canceled)
     {
+        lyrics.clear();
         if (song.IsTitleEmpty() || song.IsArtistEmpty() || song.length().toInt() <= 0)
             return DR_DOWNLOAD_ERROR;
 

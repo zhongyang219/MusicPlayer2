@@ -355,15 +355,14 @@ UINT CLyricBatchDownloadDlg::ThreadFunc(LPVOID lpParam)
                     L"TXT_LYRIC_BDL_STATUS_NO_MATCHED_LYRIC");
                 continue;
             }
-            if (pInfo->skip_exist && CCommon::FileExist(lyric_path))
-            {
-                report(i, L"TXT_LYRIC_BDL_STATUS_SKIPPED");
-                continue;
-            }
             bool char_cannot_convert{};
-            if (!SaveLyric(lyric_path.c_str(), lyrics, pInfo->save_code, &char_cannot_convert))
+            const bool saved = pInfo->skip_exist ?
+                AutoLyricDownload::SaveNewFile(lyric_path, lyrics, pInfo->save_code, &char_cannot_convert) :
+                SaveLyric(lyric_path.c_str(), lyrics, pInfo->save_code, &char_cannot_convert);
+            if (!saved)
             {
-                report(i, L"TXT_LYRIC_BDL_STATUS_FILE_WRITE_FAILED");
+                report(i, pInfo->skip_exist && CCommon::FileExist(lyric_path) ?
+                    L"TXT_LYRIC_BDL_STATUS_SKIPPED" : L"TXT_LYRIC_BDL_STATUS_FILE_WRITE_FAILED");
                 continue;
             }
             auto saved_song = CSongDataManager::GetInstance().GetSongInfo3(cur_song);
@@ -517,10 +516,11 @@ afx_msg LRESULT CLyricBatchDownloadDlg::OnBatchDownloadComplate(WPARAM wParam, L
     if (!m_thread_info || wParam != reinterpret_cast<WPARAM>(m_thread_info.get()))
         return 0;
     OnBatchDownloadProgress(wParam, lParam);
+    const bool multi_source = m_thread_info->multi_source;
     m_thread_info.reset();
     SetDlgItemText(IDC_INFO_STATIC, theApp.m_str_table.LoadText(L"TXT_LYRIC_BDL_INFO_COMPLETE").c_str());
     //下载完成后重新载入歌词
-    CPlayer::GetInstance().SearchLyrics(true);
+    CPlayer::GetInstance().SearchLyrics(!multi_source);
     CPlayer::GetInstance().IniLyrics();
     EnableControls(true);		//启用控件
     m_progress_bar.SetProgress(100);

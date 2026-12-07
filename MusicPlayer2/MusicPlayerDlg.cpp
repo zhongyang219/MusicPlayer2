@@ -4182,11 +4182,14 @@ void CMusicPlayerDlg::OnDeleteLyric()
     // TODO: 在此添加命令处理程序代码
     if (CCommon::FileExist(CPlayer::GetInstance().m_Lyrics.GetPathName()))
     {
-        int rtn = CommonDialogMgr::DeleteAFile(m_hWnd, CPlayer::GetInstance().m_Lyrics.GetPathName());      //删除歌词文件
+        const auto path = CPlayer::GetInstance().m_Lyrics.GetPathName();
+        if (CommonDialogMgr::DeleteAFile(m_hWnd, path) != 0 || CCommon::FileExist(path))
+            return;
         CPlayer::GetInstance().ClearLyric();        //清除歌词关联
     }
 
     SongInfo song_info{ CSongDataManager::GetInstance().GetSongInfo3(CPlayer::GetInstance().GetCurrentSongInfo()) };
+    song_info.lyric_file = NO_LYRIC_STR;
     song_info.SetNoOnlineLyric(true);
     CSongDataManager::GetInstance().AddItem(song_info);
 }
@@ -4407,20 +4410,26 @@ UINT CMusicPlayerDlg::DownloadLyricAndCoverThreadFunc(LPVOID lpParam)
     bool midi_lyric{ CPlayer::GetInstance().IsMidi() && theApp.m_play_setting_data.midi_use_inner_lyric };
     const bool multi_source = theApp.m_general_setting_data.lyric_download_service == GeneralSettingData::LDS_AUTO;
     bool download_lyric{ theApp.m_general_setting_data.auto_download_lyric && CPlayer::GetInstance().m_Lyrics.IsEmpty() && !midi_lyric };
-    if (download_lyric && multi_source)
+    if (download_lyric && multi_source && song_info_ori.lyric_file != NO_LYRIC_STR &&
+        !song_info_ori.file_path.empty() && !CCommon::IsURL(song_info_ori.file_path))
     {
+        const HWND window = theApp.m_pMainWnd->GetSafeHwnd();
         const auto path = AutoLyricDownload::OutputPath(song_info_ori, theApp.m_general_setting_data.save_lyric_to_song_folder);
         wstring lyrics;
         if (!CCommon::FileExist(path) &&
             AutoLyricDownload::Find(song_info_ori, true, theApp.m_general_setting_data.download_lyric_text_and_translation_in_same_line,
-                lyrics, [] { return false; }) == DR_SUCCESS &&
-            AutoLyricDownload::SaveNewFile(path, lyrics))
+                lyrics, [] { return false; }) == DR_SUCCESS)
         {
-            song_info_ori = CSongDataManager::GetInstance().GetSongInfo3(song_info_ori);
-            song_info_ori.lyric_file = path;
-            song_info_ori.SetNoOnlineLyric(false);
-            CSongDataManager::GetInstance().AddItem(song_info_ori);
-            ::PostMessage(theApp.m_pMainWnd->GetSafeHwnd(), WM_AUTO_LYRIC_DOWNLOAD_COMPLETE, 0, 0);
+            auto latest = CSongDataManager::GetInstance().GetSongInfo3(song_info_ori);
+            if (latest.lyric_file != NO_LYRIC_STR && !CCommon::FileExist(latest.lyric_file) &&
+                AutoLyricDownload::SaveNewFile(path, lyrics))
+            {
+                latest.lyric_file = path;
+                latest.SetNoOnlineLyric(false);
+                CSongDataManager::GetInstance().AddItem(latest);
+                song_info_ori = std::move(latest);
+                ::PostMessage(window, WM_AUTO_LYRIC_DOWNLOAD_COMPLETE, 0, 0);
+            }
         }
     }
     download_lyric = download_lyric && !multi_source && !song_info_ori.NoOnlineLyric();
