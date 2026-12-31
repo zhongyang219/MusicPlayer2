@@ -2625,7 +2625,8 @@ void CMusicPlayerDlg::OnTimer(UINT_PTR nIDEvent)
 
 
         //获取频谱分析数据
-        CPlayer::GetInstance().CalculateSpectralData();
+        if (theApp.m_app_setting_data.show_spectrum)
+            CPlayer::GetInstance().CalculateSpectralData();
 
         m_process_msg_helper.PositionChanged();
 
