@@ -1080,6 +1080,8 @@ bool CCommon::GetCmdLineCommand(const wstring& cmd_line, int& command)
         command |= ControlCmd::VOLUME_DOWM;
     if (CCommon::StringNatchWholeWord(cmd_line, wstring(L"-mini")) != string::npos)
         command |= ControlCmd::MINI_MODE;
+    if (CCommon::StringNatchWholeWord(cmd_line, wstring(L"-full_screen")) != string::npos)
+        command |= ControlCmd::FULL_SCREEN;
     return command != ControlCmd::NONE;
 }
 

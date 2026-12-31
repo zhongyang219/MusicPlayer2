@@ -2580,6 +2580,10 @@ void CMusicPlayerDlg::OnTimer(UINT_PTR nIDEvent)
             {
                 OnMiniMode();
             }
+            else if (theApp.m_cmd & ControlCmd::FULL_SCREEN)
+            {
+                OnFullScreen();
+            }
 
             //提示用户是否创建桌面快捷方式
             FirstRunCreateShortcut();

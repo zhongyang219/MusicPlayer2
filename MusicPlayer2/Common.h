@@ -31,6 +31,7 @@ namespace ControlCmd
     const int VOLUME_UP = 1 << 7;
     const int VOLUME_DOWM = 1 << 8;
     const int MINI_MODE = 1 << 9;
+    const int FULL_SCREEN = 1 << 10;
 }
 
 enum class CodeType
