@@ -159,6 +159,13 @@ void UiElement::SearchBox::HideTooltip()
     ui->UpdateMouseToolTipPosition(TooltipIndex::SEARCHBOX_CLEAR_BTN, CRect());
 }
 
+bool UiElement::SearchBox::IsShown(CRect parent_rect) const
+{
+    if (theApp.m_app_setting_data.hide_search_box)
+        return false;
+    return UiElement::Element::IsShown(parent_rect);
+}
+
 bool UiElement::SearchBox::SetCursor()
 {
     if (hover)

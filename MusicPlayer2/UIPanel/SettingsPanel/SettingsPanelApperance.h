@@ -33,6 +33,7 @@ private:
     UiElement::ToggleSettingGroup* show_statusbar_btn{};
     UiElement::ToggleSettingGroup* use_standard_titlebar{};
     UiElement::ToggleSettingGroup* show_menubar_btn{};
+    UiElement::ToggleSettingGroup* hide_search_box_btn{};
     UiElement::Text* ui_refresh_interfal_value{};
 };
 

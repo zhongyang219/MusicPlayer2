@@ -67,13 +67,17 @@ void CFloatPlaylistDlg::ReSizeControl(int cx, int cy)
 
     rect_base.top += edit_height + m_layout.margin;
     //设置歌曲搜索框的大小和位置
-    CRect rect_search;
-    m_search_edit.GetWindowRect(rect_search);
-    int search_height = rect_search.Height();
-    rect_search = { rect_base.left, rect_base.top, rect_base.right, rect_base.top + search_height };
-    m_search_edit.MoveWindow(rect_search);
+    if (!theApp.m_app_setting_data.hide_search_box)
+    {
+        CRect rect_search;
+        m_search_edit.GetWindowRect(rect_search);
+        int search_height = rect_search.Height();
+        rect_search = { rect_base.left, rect_base.top, rect_base.right, rect_base.top + search_height };
+        m_search_edit.MoveWindow(rect_search);
+        rect_base.top += search_height + m_layout.margin;
+    }
+    m_search_edit.ShowWindow(theApp.m_app_setting_data.hide_search_box ? SW_HIDE : SW_SHOW);
 
-    rect_base.top += search_height + m_layout.margin;
     //设置播放列表工具栏的大小位置
     int toolbar_height = m_layout.toolbar_height;
     CRect rect_toolbar{ rect_base.left, rect_base.top, rect_base.right, rect_base.top + toolbar_height };

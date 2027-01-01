@@ -469,6 +469,7 @@ void CMusicPlayerDlg::SaveConfig()
     ini.WriteBool(L"config", L"remove_titlebar_top_frame", theApp.m_app_setting_data.remove_titlebar_top_frame);
     ini.WriteBool(L"config", L"show_titlebar_background", theApp.m_app_setting_data.show_titlebar_background);
     ini.WriteBool(L"config", L"full_screen_margin", theApp.m_app_setting_data.full_screen_margin);
+    ini.WriteBool(L"config", L"hide_search_box", theApp.m_app_setting_data.hide_search_box);
 
     ini.WriteInt(L"config", L"volum_step", theApp.m_nc_setting_data.volum_step);
     ini.WriteInt(L"config", L"mouse_volum_step", theApp.m_nc_setting_data.mouse_volum_step);
@@ -678,6 +679,7 @@ void CMusicPlayerDlg::LoadConfig()
     theApp.m_app_setting_data.remove_titlebar_top_frame = ini.GetBool(L"config", L"remove_titlebar_top_frame", true);
     theApp.m_app_setting_data.show_titlebar_background = ini.GetBool(L"config", L"show_titlebar_background", true);
     theApp.m_app_setting_data.full_screen_margin = ini.GetBool(L"config", L"full_screen_margin", true);
+    theApp.m_app_setting_data.hide_search_box = ini.GetBool(L"config", L"hide_search_box", false);
 
     theApp.m_nc_setting_data.volum_step = ini.GetInt(L"config", L"volum_step", 3);
     theApp.m_nc_setting_data.mouse_volum_step = ini.GetInt(L"config", L"mouse_volum_step", 2);
@@ -843,16 +845,20 @@ void CMusicPlayerDlg::SetPlaylistSize(int cx, int cy, int playlist_width)
     m_path_static.MoveWindow(rect_static);
     m_path_edit.MoveWindow(rect_edit);
     m_media_lib_button.MoveWindow(rect_media_lib);
-
     rect_base.top += edit_height + m_layout.margin;
-    //设置歌曲搜索框的大小和位置
-    CRect rect_search;
-    m_search_edit.GetWindowRect(rect_search);
-    int search_height = rect_search.Height();
-    rect_search = { rect_base.left, rect_base.top, rect_base.right, rect_base.top + search_height };
-    m_search_edit.MoveWindow(rect_search);
 
-    rect_base.top += search_height + m_layout.margin;
+    //设置歌曲搜索框的大小和位置
+    if (!theApp.m_app_setting_data.hide_search_box)
+    {
+        CRect rect_search;
+        m_search_edit.GetWindowRect(rect_search);
+        int search_height = rect_search.Height();
+        rect_search = { rect_base.left, rect_base.top, rect_base.right, rect_base.top + search_height };
+        m_search_edit.MoveWindow(rect_search);
+        rect_base.top += search_height + m_layout.margin;
+    }
+    m_search_edit.ShowWindow(theApp.m_app_setting_data.hide_search_box ? SW_HIDE : SW_SHOW);
+
     //设置播放列表工具栏的大小位置
     int toolbar_height = m_layout.toolbar_height;
     CRect rect_toolbar{ rect_base.left, rect_base.top, rect_base.right, rect_base.top + toolbar_height };

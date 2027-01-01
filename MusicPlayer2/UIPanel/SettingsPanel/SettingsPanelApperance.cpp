@@ -35,6 +35,8 @@ void CSettingsPanelApperance::Init()
     ConnectToggleTrigger(show_statusbar_btn, m_data.always_show_statusbar);
     use_standard_titlebar = m_root_element->FindElement<UiElement::ToggleSettingGroup>("showStandardTitlebar");
     ConnectToggleTrigger(use_standard_titlebar, m_data.show_window_frame);
+    hide_search_box_btn = m_root_element->FindElement<UiElement::ToggleSettingGroup>("hideSearchBox");
+    ConnectToggleTrigger(hide_search_box_btn, m_data.hide_search_box);
 
     auto* titlabar_btn_settings = m_root_element->FindElement<UiElement::ToggleButton>("titlebarBtnSettings");
     titlabar_btn_settings->BindBool(&theApp.m_app_setting_data.show_settings_btn_in_titlebar);
@@ -82,6 +84,7 @@ void CSettingsPanelApperance::SettingDataToUi()
     album_cover_as_background_btn->GetToggleBtn()->SetChecked(m_data.album_cover_as_background);
     show_statusbar_btn->GetToggleBtn()->SetChecked(m_data.always_show_statusbar);
     use_standard_titlebar->GetToggleBtn()->SetChecked(m_data.show_window_frame);
+    hide_search_box_btn->GetToggleBtn()->SetChecked(m_data.hide_search_box);
     ui_refresh_interfal_value->SetText(std::to_wstring(m_data.ui_refresh_interval));
 }
 

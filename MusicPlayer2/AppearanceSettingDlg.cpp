@@ -303,6 +303,7 @@ void CAppearanceSettingDlg::GetDataFromUi()
     m_data.show_minimize_btn_in_titlebar = (IsDlgButtonChecked(IDC_SHOW_MINIMIZE_BTN_CHECK) != 0);
     m_data.show_maximize_btn_in_titlebar = (IsDlgButtonChecked(IDC_SHOW_MAXIMIZE_BTN_CHECK) != 0);
     m_data.show_dark_light_btn_in_titlebar = (IsDlgButtonChecked(IDC_SHOW_DARK_LIGHT_BTN_CHECK) != 0);
+    m_data.hide_search_box = (IsDlgButtonChecked(IDC_HIDE_SEARCH_BOX_CHECK) != 0);
 
     CString str;
     m_default_background_edit.GetWindowText(str);
@@ -413,6 +414,7 @@ BOOL CAppearanceSettingDlg::OnInitDialog()
     m_toolTip.AddTool(&m_color_static5, theApp.m_str_table.LoadText(L"TIP_OPT_APC_COLOR_PINK").c_str());
     m_toolTip.AddTool(&m_color_static6, theApp.m_str_table.LoadText(L"TIP_OPT_APC_COLOR_LIGHT_PURPLE").c_str());
     m_toolTip.AddTool(&m_color_static7, theApp.m_str_table.LoadText(L"TIP_OPT_APC_COLOR_GRAY").c_str());
+    m_toolTip.AddTool(GetDlgItem(IDC_HIDE_SEARCH_BOX_CHECK), theApp.m_str_table.LoadText(L"TXT_OPT_APC_HIDE_SEARCH_BOX_TIP").c_str());
 
     m_toolTip.SetWindowPos(&CWnd::wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
 
@@ -502,6 +504,7 @@ BOOL CAppearanceSettingDlg::OnInitDialog()
     CheckDlgButton(IDC_SHOW_DARK_LIGHT_BTN_CHECK, m_data.show_dark_light_btn_in_titlebar);
     CheckDlgButton(IDC_REMOVE_TITLE_BAR_TOP_FRAME_CHECK, m_data.remove_titlebar_top_frame);
     CheckDlgButton(IDC_SHOW_TITLE_BAR_BACKGROUND_CHECK, m_data.show_titlebar_background);
+    CheckDlgButton(IDC_HIDE_SEARCH_BOX_CHECK, m_data.hide_search_box);
 
     //设置通知区图标预览区域的位置
     CalculatePreviewBitmapRect();

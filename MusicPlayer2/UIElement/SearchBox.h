@@ -23,6 +23,7 @@ namespace UiElement
         virtual bool LButtonUp(CPoint point) override;
         virtual bool LButtonDown(CPoint point) override;
         virtual void HideTooltip() override;
+        virtual bool IsShown(CRect parent_rect) const override;
 
         virtual bool SetCursor() override;
 

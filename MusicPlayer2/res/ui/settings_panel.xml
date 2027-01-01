@@ -48,6 +48,8 @@
               <toggleSettingGroup id="showStatusbar" height="60" margin-top="4" icon="setting" mainText="%(TXT_OPT_APC_ALWAYS_SHOW_STATUS_BAR)" subText="%(TXT_OPT_DESC_SHOW_TASKBAR)"/>
               <!--显示系统标准标题栏-->
               <toggleSettingGroup id="showStandardTitlebar" height="60" margin-top="4" icon="setting" mainText="%(TXT_OPT_APC_USE_SYSTEM_TITLE_BAR)" subText="%(TXT_OPT_DESC_USE_STANDARD_TITLEBAR)"/>
+              <!--隐藏搜索框-->
+              <toggleSettingGroup id="hideSearchBox" height="60" margin-top="4" icon="find" mainText="%(TXT_OPT_APC_HIDE_SEARCH_BOX)" subText="%(TXT_OPT_APC_HIDE_SEARCH_BOX_TIP)"/>
               <!--在标题栏中显示的按钮-->
               <rectangle height="60" margin-top="4">
                 <horizontalLayout>
