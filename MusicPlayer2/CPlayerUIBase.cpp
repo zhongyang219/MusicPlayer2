@@ -1743,7 +1743,17 @@ void CPlayerUIBase::DrawTopRightIcons()
         m_buttons[BTN_FULL_SCREEN_TITLEBAR].rect.SetRectEmpty();
         rect_btn.MoveToX(rect_btn.left + icon_size + DPI(4));   //右侧第一个图标不显示，则将按钮的位置向右移动一个图标的位置
     }
-
+    //最小化图标
+    if (theApp.m_app_setting_data.show_minimize_btn_in_titlebar)
+    {
+        rect_btn.MoveToX(rect_btn.left - icon_size - DPI(4));
+        DrawUIButton(rect_btn, BTN_MINIMIZE);
+        icon_num++;
+    }
+    else
+    {
+        m_buttons[BTN_MINIMIZE].rect.SetRectEmpty();
+    }
     //迷你模式图标
     if (theApp.m_app_setting_data.show_minimode_btn_in_titlebar)
     {
