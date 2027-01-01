@@ -3039,12 +3039,12 @@ BOOL CMusicPlayerDlg::PreTranslateMessage(MSG* pMsg)
                     return TRUE;
                 }
 
-                //退出全屏模式
-                else if (theApp.m_ui_data.full_screen)
-                {
-                    OnFullScreen();
-                    return TRUE;
-                }
+                ////退出全屏模式
+                //else if (theApp.m_ui_data.full_screen)
+                //{
+                //    OnFullScreen();
+                //    return TRUE;
+                //}
             }
 
             if (pMsg->wParam == VK_APPS)        // 按菜单键弹出主菜单
