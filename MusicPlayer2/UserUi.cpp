@@ -285,7 +285,7 @@ void CUserUi::_DrawInfo(CRect draw_rect, bool reset)
     DrawTopRightIcons();
 
     //全屏模式时在右上角绘制时间
-    if (m_ui_data.full_screen)
+    if (m_ui_data.full_screen && theApp.m_app_setting_data.full_screen_margin)
     {
         DrawCurrentTime();
     }
