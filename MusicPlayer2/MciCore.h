@@ -73,6 +73,10 @@ private:
     MCIERROR OpenMciDevice(const std::wstring& file_path, MCIDEVICEID& dev_id);
     MCIERROR CloseMciDevice(MCIDEVICEID dev_id);
 
+    //Wine的mciqtz在暂停后可能把位置错误地向前推进，这里保存暂停/定位时的真实位置，恢复时用play from回到该位置
+    DWORD m_wine_pending_pos{ 0 };
+    bool m_wine_has_pending_pos{ false };
+
     virtual bool GetFunction() override;
 
 private:

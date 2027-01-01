@@ -139,6 +139,7 @@ void CMciCore::Open(const wchar_t * file_path)
             m_mci_id = 0;
         }
         m_error_code = OpenMciDevice(m_file_path, m_mci_id);
+        m_wine_has_pending_pos = false;
 
         //获取MIDI信息
         if (IsMidi() && m_mci_id != 0)
@@ -165,6 +166,7 @@ void CMciCore::Close()
             m_error_code = CloseMciDevice(m_mci_id);
             m_mci_id = 0;
         }
+        m_wine_has_pending_pos = false;
         m_playing = PS_STOPED;
     }
 }
@@ -173,16 +175,28 @@ void CMciCore::Play()
 {
     if (m_success)
     {
-        DWORD play_mode = GetMciPlayMode();
-        if (play_mode == MCI_MODE_PAUSE)
+        if (CWinVersionHelper::IsWine() && m_wine_has_pending_pos)
         {
-            MCI_GENERIC_PARMS pause_parms{};
-            m_error_code = SendMciCommand(MCI_RESUME, 0, (DWORD_PTR)&pause_parms);
+            //Wine的mciqtz在MCI_PAUSE后可能把位置错误地向前推进，再次resume会令进度显示与音频错开。
+            //恢复播放时不用resume，而是用play from回到暂停或定位前记录的位置。
+            MCI_PLAY_PARMS play_parms{};
+            play_parms.dwFrom = m_wine_pending_pos;
+            m_error_code = SendMciCommand(MCI_PLAY, MCI_FROM, (DWORD_PTR)&play_parms);
+            m_wine_has_pending_pos = false;
         }
         else
         {
-            MCI_PLAY_PARMS play_parms{};
-            m_error_code = SendMciCommand(MCI_PLAY, 0, (DWORD_PTR)&play_parms);
+            DWORD play_mode = GetMciPlayMode();
+            if (play_mode == MCI_MODE_PAUSE)
+            {
+                MCI_GENERIC_PARMS pause_parms{};
+                m_error_code = SendMciCommand(MCI_RESUME, 0, (DWORD_PTR)&pause_parms);
+            }
+            else
+            {
+                MCI_PLAY_PARMS play_parms{};
+                m_error_code = SendMciCommand(MCI_PLAY, 0, (DWORD_PTR)&play_parms);
+            }
         }
         m_playing = PS_PLAYING;
     }
@@ -192,6 +206,14 @@ void CMciCore::Pause()
 {
     if (m_success)
     {
+        if (CWinVersionHelper::IsWine() && m_playing == PS_PLAYING)
+        {
+            //必须在发送MCI_PAUSE之前读取位置：Wine在暂停后返回的位置可能已经错误增加
+            DWORD_PTR pos = 0;
+            QueryMciStatus(m_mci_id, MCI_STATUS_POSITION, pos);
+            m_wine_pending_pos = static_cast<DWORD>(pos);
+            m_wine_has_pending_pos = true;
+        }
         MCI_GENERIC_PARMS pause_parms{};
         m_error_code = SendMciCommand(MCI_PAUSE, 0, (DWORD_PTR)&pause_parms);
         m_playing = PS_PAUSED;
@@ -256,6 +278,8 @@ int CMciCore::GetCurPosition()
 {
     if (m_success)
     {
+        if (CWinVersionHelper::IsWine() && m_playing != PS_PLAYING && m_wine_has_pending_pos && !IsMidi())
+            return static_cast<int>(m_wine_pending_pos);
         DWORD_PTR position = 0;
         m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_POSITION, position);
         int cur_position = static_cast<int>(position);
@@ -292,17 +316,18 @@ void CMciCore::SetCurPosition(int position)
         if (CWinVersionHelper::IsWine())
         {
             //Wine的MCI驱动不支持seek命令（会返回错误并中断当前播放），但支持play ... from N。
-            //播放中用play from直接定位并继续播放；暂停/停止状态下play from后立即pause，让位置停在N。
-            //停止状态下位置本来就是0，不需要定位。
-            if (m_playing == PS_STOPED && mci_position == 0)
-                return;
-            MCI_PLAY_PARMS play_parms{};
-            play_parms.dwFrom = mci_position;
-            m_error_code = SendMciCommand(MCI_PLAY, MCI_FROM, (DWORD_PTR)&play_parms);
-            if (m_playing != PS_PLAYING)
+            if (m_playing == PS_PLAYING)
             {
-                MCI_GENERIC_PARMS pause_parms{};
-                m_error_code = SendMciCommand(MCI_PAUSE, 0, (DWORD_PTR)&pause_parms);
+                MCI_PLAY_PARMS play_parms{};
+                play_parms.dwFrom = mci_position;
+                m_error_code = SendMciCommand(MCI_PLAY, MCI_FROM, (DWORD_PTR)&play_parms);
+            }
+            else
+            {
+                //暂停/停止状态下不立即操作设备（避免MCI_PAUSE引起的位置漂移），只记录目标位置，恢复播放时用play from
+                m_wine_pending_pos = mci_position;
+                m_wine_has_pending_pos = true;
+                m_error_code = 0;
             }
         }
         else
