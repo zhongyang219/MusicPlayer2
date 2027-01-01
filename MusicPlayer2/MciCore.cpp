@@ -124,7 +124,11 @@ void CMciCore::Play()
 {
     if (m_success)
     {
-        m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        std::wstring play_mode = GetMciPlayMode();
+        if (play_mode == L"paused")
+            m_error_code = mciSendStringW((L"resume \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        else
+            m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
         m_playing = PS_PLAYING;
     }
 }
@@ -186,9 +190,8 @@ bool CMciCore::SongIsOver()
     m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" position").c_str(), buff, 15, 0);
     if (_wtoi(buff) != 0)
         return false;
-    wchar_t mode[32]{};
-    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" mode").c_str(), mode, 31, 0);
-    return _wcsicmp(mode, L"stopped") == 0;
+    std::wstring mode = GetMciPlayMode();
+    return mode == L"stopped";
 }
 
 int CMciCore::GetCurPosition()
@@ -380,4 +383,11 @@ int CMciCore::GetMciBitrate(const std::wstring & file_path)
     int bitrate = _wtoi(buff);
     bitrate = bitrate * 8 / 1000;
     return bitrate;
+}
+
+std::wstring CMciCore::GetMciPlayMode()
+{
+    wchar_t mode[32]{};
+    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" mode").c_str(), mode, 31, 0);
+    return std::wstring(mode);
 }

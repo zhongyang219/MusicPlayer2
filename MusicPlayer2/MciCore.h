@@ -68,6 +68,7 @@ private:
     void GetMidiPosition();
     int GetMciSongLength(const std::wstring& file_path);
     int GetMciBitrate(const std::wstring& file_path);
+    std::wstring GetMciPlayMode();
 
     virtual bool GetFunction() override;
 
@@ -75,6 +76,7 @@ private:
     std::wstring m_file_path;
     PlayingState m_playing{};
     std::wstring m_file_type;
+
     MidiInfo m_midi_info;
 
     MCIERROR m_error_code{ 0 };
