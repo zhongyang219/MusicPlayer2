@@ -3,6 +3,7 @@
 #include "AudioCommon.h"
 #include "MusicPlayer2.h"
 #include "FilePathHelper.h"
+#include "WinVersionHelper.h"
 
 
 CMciCore::CMciCore()
@@ -228,9 +229,23 @@ void CMciCore::SetCurPosition(int position)
 
         wchar_t buff[16];
         _itow_s(position, buff, 10);
-        m_error_code = mciSendStringW((L"seek \"" + m_file_path + L"\" to " + buff).c_str(), NULL, 0, 0);		//定位到新的位置
-        if (m_playing)
-            m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);		//继续播放
+        if (CWinVersionHelper::IsWine())
+        {
+            //Wine的MCI驱动不支持seek命令（会返回错误并中断当前播放），但支持play ... from N。
+            //播放中用play from直接定位并继续播放；暂停/停止状态下play from后立即pause，让位置停在N。
+            //停止状态下位置本来就是0，不需要定位。
+            if (m_playing == PS_STOPED && position == 0)
+                return;
+            m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\" from " + buff).c_str(), NULL, 0, 0);
+            if (m_playing != PS_PLAYING)
+                m_error_code = mciSendStringW((L"pause \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        }
+        else
+        {
+            m_error_code = mciSendStringW((L"seek \"" + m_file_path + L"\" to " + buff).c_str(), NULL, 0, 0);		//定位到新的位置
+            if (m_playing)
+                m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);		//继续播放
+        }
 
     }
 }
