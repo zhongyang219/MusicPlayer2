@@ -177,7 +177,17 @@ bool CMciCore::IsPitchAvailable()
 
 bool CMciCore::SongIsOver()
 {
-    return false;
+    if (!m_success || m_playing != PS_PLAYING)
+        return false;
+    //Wine的MCI驱动在曲目播放到末尾后会把position归0（而不是像Windows那样停在总时长处），
+    //同时设备模式变为stopped，因此用“位置为0且模式为stopped”来判断当前曲目已播放完毕。
+    wchar_t buff[16];
+    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" position").c_str(), buff, 15, 0);
+    if (_wtoi(buff) != 0)
+        return false;
+    wchar_t mode[32]{};
+    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" mode").c_str(), mode, 31, 0);
+    return _wcsicmp(mode, L"stopped") == 0;
 }
 
 int CMciCore::GetCurPosition()
