@@ -1,14 +1,13 @@
 ﻿#pragma once
+#include <mmsystem.h>
 #include "IPlayerCore.h"
 #include "DllLib.h"
 
 class CMciCore :
     public IPlayerCore, public CDllLib
 {
-    typedef DWORD   MCIERROR;       /* error return code, 0 means no error */
-
     //使用动态加载的方式加载MCI的API，如果没有使用MCI内核，则不加载
-    typedef MCIERROR(WINAPI *_mciSendStringW)(LPCWSTR lpstrCommand, LPWSTR lpstrReturnString, UINT uReturnLength, HWND hwndCallback);
+    typedef MCIERROR(WINAPI *_mciSendCommandW)(MCIDEVICEID mciId, UINT uMsg, DWORD_PTR dwParam1, DWORD_PTR dwParam2);
     typedef BOOL(WINAPI *_mciGetErrorStringW)(MCIERROR mcierr, LPWSTR pszText, UINT cchText);
 
 public:
@@ -66,9 +65,13 @@ public:
 
 private:
     void GetMidiPosition();
-    int GetMciSongLength(const std::wstring& file_path);
-    int GetMciBitrate(const std::wstring& file_path);
-    std::wstring GetMciPlayMode();
+    int GetMciSongLength(MCIDEVICEID dev_id);
+    int GetMciBitrate(MCIDEVICEID dev_id);
+    DWORD GetMciPlayMode();
+    MCIERROR QueryMciStatus(MCIDEVICEID dev_id, DWORD item, DWORD_PTR& value);
+    MCIERROR SendMciCommand(UINT msg, DWORD_PTR flags = 0, DWORD_PTR param = 0);
+    MCIERROR OpenMciDevice(const std::wstring& file_path, MCIDEVICEID& dev_id);
+    MCIERROR CloseMciDevice(MCIDEVICEID dev_id);
 
     virtual bool GetFunction() override;
 
@@ -76,11 +79,12 @@ private:
     std::wstring m_file_path;
     PlayingState m_playing{};
     std::wstring m_file_type;
+    MCIDEVICEID m_mci_id{ 0 };
 
     MidiInfo m_midi_info;
 
     MCIERROR m_error_code{ 0 };
 
-    _mciSendStringW mciSendStringW;
-    _mciGetErrorStringW mciGetErrorStringW;
+    _mciSendCommandW mciSendCommandW{ nullptr };
+    _mciGetErrorStringW mciGetErrorStringW{ nullptr };
 };

@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "MciCore.h"
+#include <digitalv.h>
 #include "AudioCommon.h"
 #include "MusicPlayer2.h"
 #include "FilePathHelper.h"
@@ -32,12 +33,50 @@ bool CMciCore::GetFunction()
 {
     bool rtn = true;
     //获取函数入口
-    mciSendStringW = (_mciSendStringW)::GetProcAddress(m_dll_module, "mciSendStringW");
+    mciSendCommandW = (_mciSendCommandW)::GetProcAddress(m_dll_module, "mciSendCommandW");
     mciGetErrorStringW = (_mciGetErrorStringW)::GetProcAddress(m_dll_module, "mciGetErrorStringW");
     //判断是否成功
-    rtn &= (mciSendStringW != NULL);
-    rtn &= (mciGetErrorStringW != NULL);
+    rtn &= (mciSendCommandW != nullptr);
+    rtn &= (mciGetErrorStringW != nullptr);
     return rtn;
+}
+
+MCIERROR CMciCore::SendMciCommand(UINT msg, DWORD_PTR flags, DWORD_PTR param)
+{
+    if (m_mci_id == 0)
+        return MCIERR_INVALID_DEVICE_ID;
+    return mciSendCommandW(m_mci_id, msg, flags, param);
+}
+
+MCIERROR CMciCore::QueryMciStatus(MCIDEVICEID dev_id, DWORD item, DWORD_PTR& value)
+{
+    value = 0;
+    if (dev_id == 0)
+        return MCIERR_INVALID_DEVICE_ID;
+    MCI_STATUS_PARMS status_parms{};
+    status_parms.dwItem = item;
+    MCIERROR err = mciSendCommandW(dev_id, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&status_parms);
+    if (err == 0)
+        value = status_parms.dwReturn;
+    return err;
+}
+
+MCIERROR CMciCore::OpenMciDevice(const std::wstring& file_path, MCIDEVICEID& dev_id)
+{
+    dev_id = 0;
+    MCI_OPEN_PARMSW open_parms{};
+    open_parms.lpstrElementName = file_path.c_str();
+    MCIERROR err = mciSendCommandW(0, MCI_OPEN, MCI_OPEN_ELEMENT, (DWORD_PTR)&open_parms);
+    if (err == 0)
+        dev_id = open_parms.wDeviceID;
+    return err;
+}
+
+MCIERROR CMciCore::CloseMciDevice(MCIDEVICEID dev_id)
+{
+    if (dev_id == 0)
+        return 0;
+    return mciSendCommandW(dev_id, MCI_CLOSE, 0, 0);
 }
 
 void CMciCore::InitCore()
@@ -94,16 +133,22 @@ void CMciCore::Open(const wchar_t * file_path)
     m_file_type = path_helper.GetFileExtension();
     if(m_success)
     {
-        m_error_code = mciSendStringW((L"open \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        if (m_mci_id != 0)
+        {
+            mciSendCommandW(m_mci_id, MCI_CLOSE, 0, 0);
+            m_mci_id = 0;
+        }
+        m_error_code = OpenMciDevice(m_file_path, m_mci_id);
 
         //获取MIDI信息
-        if (IsMidi())
+        if (IsMidi() && m_mci_id != 0)
         {
-            wchar_t buff[16];
-            m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" length").c_str(), buff, 15, 0);
-            m_midi_info.midi_length = _wtoi(buff) / 4;
-            m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" tempo").c_str(), buff, 15, 0);
-            m_midi_info.speed = _wtoi(buff);
+            DWORD_PTR length = 0;
+            m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_LENGTH, length);
+            m_midi_info.midi_length = static_cast<int>(length) / 4;
+            DWORD_PTR tempo = 0;
+            m_error_code = QueryMciStatus(m_mci_id, MCI_SEQ_STATUS_TEMPO, tempo);
+            m_midi_info.speed = static_cast<int>(tempo);
             if(m_midi_info.speed > 0)
                 m_midi_info.tempo = 60000000 / m_midi_info.speed;
         }
@@ -115,7 +160,11 @@ void CMciCore::Close()
 {
     if (m_success)
     {
-        m_error_code = mciSendStringW((L"close \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        if (m_mci_id != 0)
+        {
+            m_error_code = CloseMciDevice(m_mci_id);
+            m_mci_id = 0;
+        }
         m_playing = PS_STOPED;
     }
 }
@@ -124,11 +173,17 @@ void CMciCore::Play()
 {
     if (m_success)
     {
-        std::wstring play_mode = GetMciPlayMode();
-        if (play_mode == L"paused")
-            m_error_code = mciSendStringW((L"resume \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        DWORD play_mode = GetMciPlayMode();
+        if (play_mode == MCI_MODE_PAUSE)
+        {
+            MCI_GENERIC_PARMS pause_parms{};
+            m_error_code = SendMciCommand(MCI_RESUME, 0, (DWORD_PTR)&pause_parms);
+        }
         else
-            m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        {
+            MCI_PLAY_PARMS play_parms{};
+            m_error_code = SendMciCommand(MCI_PLAY, 0, (DWORD_PTR)&play_parms);
+        }
         m_playing = PS_PLAYING;
     }
 }
@@ -137,7 +192,8 @@ void CMciCore::Pause()
 {
     if (m_success)
     {
-        m_error_code = mciSendStringW((L"pause \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        MCI_GENERIC_PARMS pause_parms{};
+        m_error_code = SendMciCommand(MCI_PAUSE, 0, (DWORD_PTR)&pause_parms);
         m_playing = PS_PAUSED;
     }
 }
@@ -146,7 +202,8 @@ void CMciCore::Stop()
 {
     if (m_success)
     {
-        m_error_code = mciSendStringW((L"stop \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+        MCI_GENERIC_PARMS stop_parms{};
+        m_error_code = SendMciCommand(MCI_STOP, 0, (DWORD_PTR)&stop_parms);
         m_playing = PS_STOPED;
         SetCurPosition(0);
     }
@@ -156,9 +213,10 @@ void CMciCore::SetVolume(int volume)
 {
     if (m_success && !IsMidi())
     {
-        wchar_t buff[16];
-        _itow_s(volume * 10, buff, 10);		//设置音量100%时为1000
-        m_error_code = mciSendStringW((L"setaudio \"" + m_file_path + L"\" volume to " + buff).c_str(), NULL, 0, 0);
+        MCI_DGV_SETAUDIO_PARMSW setaudio_parms{};
+        setaudio_parms.dwItem = MCI_DGV_SETAUDIO_VOLUME;
+        setaudio_parms.dwValue = volume * 10;       //设置音量100%时为1000
+        m_error_code = SendMciCommand(MCI_SETAUDIO, MCI_DGV_SETAUDIO_ITEM | MCI_DGV_SETAUDIO_VALUE, (DWORD_PTR)&setaudio_parms);
     }
 }
 
@@ -186,27 +244,27 @@ bool CMciCore::SongIsOver()
         return false;
     //Wine的MCI驱动在曲目播放到末尾后会把position归0（而不是像Windows那样停在总时长处），
     //同时设备模式变为stopped，因此用“位置为0且模式为stopped”来判断当前曲目已播放完毕。
-    wchar_t buff[16];
-    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" position").c_str(), buff, 15, 0);
-    if (_wtoi(buff) != 0)
+    DWORD_PTR position = 0;
+    m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_POSITION, position);
+    if (position != 0)
         return false;
-    std::wstring mode = GetMciPlayMode();
-    return mode == L"stopped";
+    DWORD mode = GetMciPlayMode();
+    return mode == MCI_MODE_STOP;
 }
 
 int CMciCore::GetCurPosition()
 {
     if (m_success)
     {
-        wchar_t buff[16];
-        m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" position").c_str(), buff, 15, 0);
-        int position = _wtoi(buff);
+        DWORD_PTR position = 0;
+        m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_POSITION, position);
+        int cur_position = static_cast<int>(position);
         if(IsMidi())        //如果是MIDI，MCI获取到的长度并不是毫秒数，而是MIDI的节拍数
         {
-            m_midi_info.midi_position = position / 4;
-            position = position * m_midi_info.speed;
+            m_midi_info.midi_position = cur_position / 4;
+            cur_position = cur_position * m_midi_info.speed;
         }
-        return position;
+        return cur_position;
     }
     return 0;
 }
@@ -215,7 +273,7 @@ int CMciCore::GetSongLength()
 {
     if (m_success)
     {
-        return GetMciSongLength(m_file_path);
+        return GetMciSongLength(m_mci_id);
     }
     return 1;
 }
@@ -230,24 +288,33 @@ void CMciCore::SetCurPosition(int position)
                 position = position / m_midi_info.speed;
         }
 
-        wchar_t buff[16];
-        _itow_s(position, buff, 10);
+        DWORD mci_position = static_cast<DWORD>(position);
         if (CWinVersionHelper::IsWine())
         {
             //Wine的MCI驱动不支持seek命令（会返回错误并中断当前播放），但支持play ... from N。
             //播放中用play from直接定位并继续播放；暂停/停止状态下play from后立即pause，让位置停在N。
             //停止状态下位置本来就是0，不需要定位。
-            if (m_playing == PS_STOPED && position == 0)
+            if (m_playing == PS_STOPED && mci_position == 0)
                 return;
-            m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\" from " + buff).c_str(), NULL, 0, 0);
+            MCI_PLAY_PARMS play_parms{};
+            play_parms.dwFrom = mci_position;
+            m_error_code = SendMciCommand(MCI_PLAY, MCI_FROM, (DWORD_PTR)&play_parms);
             if (m_playing != PS_PLAYING)
-                m_error_code = mciSendStringW((L"pause \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);
+            {
+                MCI_GENERIC_PARMS pause_parms{};
+                m_error_code = SendMciCommand(MCI_PAUSE, 0, (DWORD_PTR)&pause_parms);
+            }
         }
         else
         {
-            m_error_code = mciSendStringW((L"seek \"" + m_file_path + L"\" to " + buff).c_str(), NULL, 0, 0);		//定位到新的位置
-            if (m_playing)
-                m_error_code = mciSendStringW((L"play \"" + m_file_path + L"\"").c_str(), NULL, 0, 0);		//继续播放
+            MCI_SEEK_PARMS seek_parms{};
+            seek_parms.dwTo = mci_position;
+            m_error_code = SendMciCommand(MCI_SEEK, MCI_TO, (DWORD_PTR)&seek_parms);		//定位到新的位置
+            if (m_playing == PS_PLAYING)
+            {
+                MCI_PLAY_PARMS play_parms{};
+                m_error_code = SendMciCommand(MCI_PLAY, 0, (DWORD_PTR)&play_parms);		//继续播放
+            }
         }
 
     }
@@ -257,13 +324,25 @@ void CMciCore::GetAudioInfo(const wchar_t* file_path, AudioInfo* audio_info, Aud
 {
     if (m_success && audio_info != nullptr)
     {
-        m_error_code = mciSendStringW((L"open \"" + wstring(file_path) + L"\"").c_str(), NULL, 0, 0);
-        wchar_t buff[16];
-        m_error_code = mciSendStringW((L"status \"" + wstring(file_path) + L"\" length").c_str(), buff, 15, 0);		//获取当前歌曲的长度，并储存在buff数组里
-        audio_info->length = _wtoi(buff);
-        audio_info->bitrate = GetMciBitrate(file_path);
-
-        m_error_code = mciSendStringW((L"close \"" + wstring(file_path) + L"\"").c_str(), NULL, 0, 0);
+        std::wstring file = file_path;
+        MCIDEVICEID dev_id = 0;
+        bool own_device = true;
+        m_error_code = OpenMciDevice(file, dev_id);
+        if (dev_id == 0 && m_mci_id != 0 && file == m_file_path)
+        {
+            //当前正在播放的文件可能已经被占用，无法再次打开时直接查询已打开的设备
+            dev_id = m_mci_id;
+            own_device = false;
+        }
+        if (dev_id != 0)
+        {
+            DWORD_PTR length = 0;
+            m_error_code = QueryMciStatus(dev_id, MCI_STATUS_LENGTH, length);
+            audio_info->length = static_cast<int>(length);
+            audio_info->bitrate = GetMciBitrate(dev_id);
+            if (own_device)
+                m_error_code = CloseMciDevice(dev_id);
+        }
     }
 }
 
@@ -356,17 +435,17 @@ void CMciCore::GetMidiPosition()
 {
     if (IsMidi())
     {
-        wchar_t buff[16];
-        m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" position").c_str(), buff, 15, 0);
-        m_midi_info.midi_position = _wtoi(buff) / 4;
+        DWORD_PTR position = 0;
+        m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_POSITION, position);
+        m_midi_info.midi_position = static_cast<int>(position) / 4;
     }
 }
 
-int CMciCore::GetMciSongLength(const std::wstring& file_path)
+int CMciCore::GetMciSongLength(MCIDEVICEID dev_id)
 {
-    wchar_t buff[16];
-    m_error_code = mciSendStringW((L"status \"" + file_path + L"\" length").c_str(), buff, 15, 0);		//获取当前歌曲的长度，并储存在buff数组里
-    int length = _wtoi(buff);
+    DWORD_PTR length_value = 0;
+    m_error_code = QueryMciStatus(dev_id, MCI_STATUS_LENGTH, length_value);		//获取当前歌曲的长度
+    int length = static_cast<int>(length_value);
     if (IsMidi())
     {
         m_midi_info.midi_length = length / 4;
@@ -376,18 +455,30 @@ int CMciCore::GetMciSongLength(const std::wstring& file_path)
     return length;
 }
 
-int CMciCore::GetMciBitrate(const std::wstring & file_path)
+int CMciCore::GetMciBitrate(MCIDEVICEID dev_id)
 {
-    wchar_t buff[16];
-    m_error_code = mciSendStringW((L"status \"" + file_path + L"\" bytespersec").c_str(), buff, 15, 0);
-    int bitrate = _wtoi(buff);
+    //waveaudio 的 bytespersec 状态项是 MCI_WAVE_STATUS_AVGBYTESPERSEC；
+    //数字视频/MPEG 类设备（Windows 下 mp3/wma 通常走这类 MCI 驱动）用 MCI_DGV_STATUS_AVGBYTESPERSEC。
+    DWORD_PTR bytes_per_sec = 0;
+    m_error_code = QueryMciStatus(dev_id, MCI_WAVE_STATUS_AVGBYTESPERSEC, bytes_per_sec);
+    if (m_error_code != 0 || bytes_per_sec == 0)
+    {
+        DWORD_PTR dgv_bytes_per_sec = 0;
+        MCIERROR dgv_err = QueryMciStatus(dev_id, MCI_DGV_STATUS_AVGBYTESPERSEC, dgv_bytes_per_sec);
+        if (dgv_err == 0)
+        {
+            m_error_code = dgv_err;
+            bytes_per_sec = dgv_bytes_per_sec;
+        }
+    }
+    int bitrate = static_cast<int>(bytes_per_sec);
     bitrate = bitrate * 8 / 1000;
     return bitrate;
 }
 
-std::wstring CMciCore::GetMciPlayMode()
+DWORD CMciCore::GetMciPlayMode()
 {
-    wchar_t mode[32]{};
-    m_error_code = mciSendStringW((L"status \"" + m_file_path + L"\" mode").c_str(), mode, 31, 0);
-    return std::wstring(mode);
+    DWORD_PTR mode = 0;
+    m_error_code = QueryMciStatus(m_mci_id, MCI_STATUS_MODE, mode);
+    return static_cast<DWORD>(mode);
 }
