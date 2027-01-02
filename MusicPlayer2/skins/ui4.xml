@@ -21,8 +21,8 @@
 
   <!--播放详情面板-->
   <panel id="play_detail_panel">
-    <!--宽度小于600时切换到窄布局-->
-    <stackElement size_change_to_switch="true" size_change_condition="widthLessThan" size_change_value="400">
+    <!--宽度小于一定值时切换到窄布局-->
+    <stackElement size_change_to_switch="true" size_change_condition="widthLessThan" size_change_value="460">
       <!--宽布局-->
       <verticalLayout>
         <horizontalLayout>
@@ -77,6 +77,10 @@
         </horizontalLayout>
       </verticalLayout>
     </stackElement>
+    <!--底部频谱分析-->
+    <horizontalLayout height="32" margin-bottom="0" >
+      <spectrum draw_reflex="false" width="280" alignment="center"/>
+    </horizontalLayout>
   </panel>
 
   <ui>
